@@ -313,7 +313,7 @@ pub fn trust_and_capabilities(
         "Made by Horizon".to_owned()
     } else {
         format!(
-            "Made by {}. Not made or endorsed by the Horizon project ({POLICY})",
+            "Made by {}. Not made or endorsed by the Horizon project.",
             p.authors.join(", ")
         )
     }];

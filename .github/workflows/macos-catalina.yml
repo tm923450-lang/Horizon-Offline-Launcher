@@ -19,7 +19,7 @@ on:
   workflow_dispatch:
     inputs:
       run_on_catalina:
-        description: 'Also run the real test on the self-hosted Catalina Mac (labels: self-hosted, macOS, catalina)'
+        description: 'Also run the real test on the self-hosted Catalina Mac (labels: self-hosted, macos, catalina)'
         type: boolean
         default: false
 
@@ -65,13 +65,12 @@ jobs:
         with:
           workspaces: launcher
           key: catalina-x64
-      - name: Metal shaders at run time without the Metal toolchain
-        run: |
-          if ! xcrun metal --version > /dev/null 2>&1; then
-            echo "LAUNCHER_FEATURES=gpui_platform/runtime_shaders" >> "$GITHUB_ENV"
-          fi
       - name: Build (10.15 deployment target)
-        run: cargo build --release --locked ${LAUNCHER_FEATURES:+--features "$LAUNCHER_FEATURES"}
+        env:
+          # gpui-fast 0.1.12 compiles Metal shaders with a hardcoded 10.15.7 target; the runtime
+          # path avoids that build-time compiler (and works on both x86_64 and arm64).
+          LAUNCHER_FEATURES: gpui_platform/runtime_shaders
+        run: cargo build --release --locked --features "$LAUNCHER_FEATURES"
       - name: Package Horizon.app
         run: |
           python3 -m venv ../.dmg-venv

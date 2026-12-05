@@ -26,10 +26,16 @@ if [[ "$(sw_vers -productVersion)" != 10.15.* ]]; then
   echo "         but only 10.15.7 proves Catalina itself."
 fi
 
+step "Graphics"
+if ! system_profiler SPDisplaysDataType 2>/dev/null | grep -q 'Metal'; then
+  echo "warning: no Metal-capable GPU is reported. The launcher and the game need Metal;"
+  echo "         a macOS VM without Metal acceleration cannot open the launcher window."
+fi
+
 step "Deployment targets"
-tools/check_macos_deployment.sh "$launcher"
+"$root/tools/check_macos_deployment.sh" "$launcher"
 if [[ -f "$game" ]]; then
-  tools/check_macos_deployment.sh "$game"
+  "$root/tools/check_macos_deployment.sh" "$game"
 fi
 
 step "Launcher CLI"

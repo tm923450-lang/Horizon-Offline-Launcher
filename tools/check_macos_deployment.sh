@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Fails unless every Mach-O given can start on macOS 10.15.7 (Catalina): its LC_BUILD_VERSION
-# minos (or LC_VERSION_MIN_MACOSX version) must be 10.15 or older. Run on macOS; vtool comes with
-# the Xcode command line tools, otool as a fallback.
+# minos (or LC_VERSION_MIN_MACOSX version) must be 10.15.7 or older. A 10.15.7 minimum is exactly
+# the target OS and valid; a 10.16/11+ minimum is not. Run on macOS; vtool comes with the Xcode
+# command line tools, otool as a fallback.
 #
 #   tools/check_macos_deployment.sh BINARY [BINARY...]
 #
@@ -9,7 +10,7 @@
 # fails when that slice is missing, which catches a binary accidentally built for the runner only.
 set -euo pipefail
 
-limit="${MACOS_MIN_VERSION:-10.15}"
+limit="${MACOS_MIN_VERSION:-10.15.7}"
 required_arch="${MACOS_REQUIRE_ARCH:-}"
 [[ $# -gt 0 ]] || { echo "usage: tools/check_macos_deployment.sh BINARY [BINARY...]" >&2; exit 2; }
 

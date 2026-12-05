@@ -11,6 +11,11 @@ untouched.
   0.1.12's Apple backend targets **10.15.7** itself (its build script passes
   `-mmacosx-version-min=10.15.7`). `launcher/Cargo.toml` pins `=0.1.12` so `cargo update` cannot
   raise the minimum again. The launcher code compiles unchanged against it.
+- **Metal shaders are compiled at run time on macOS.** 0.1.12's build-time Metal step hardcodes
+  `10.15.7` even for arm64 (where that target does not exist) and is fragile with newer Xcode
+  tools. The macOS jobs build with `--features gpui_platform/runtime_shaders`, so the same source
+  builds for Intel Catalina and Apple silicon; Metal compiles the shaders on first launch. The
+  x64 Catalina app is unaffected otherwise.
 - **The release build states its minimum OS.** The Intel jobs set
   `MACOSX_DEPLOYMENT_TARGET=10.15`; the game's C dependency (mimalloc) and every Rust crate then
   target Catalina, and `tools/check_macos_deployment.sh` reads the Mach-O `LC_BUILD_VERSION` back
@@ -85,8 +90,8 @@ tools/macos_catalina_test.sh \
 
 It prints `sw_vers`, checks both binaries' minimum OS, runs the launcher CLI, keeps the launcher
 window open for ten seconds and fails if it exits or logs a startup error, then checks the game's
-`--help`. Set `HORIZON_GAME_RESOURCES` to a prepared resources folder to also run a 300-frame
-offscreen world (1500 frames). That last step is the strongest proof that Metal rendering works.
+`--help`. Set `HORIZON_GAME_RESOURCES` to a prepared resources folder to also run a 1500-frame
+offscreen world. That last step is the strongest proof that Metal rendering works.
 
 The first launch of an ad-hoc signed download needs **right-click → Open** (macOS 10.15–14) or
 System Settings → Privacy & Security → **Open Anyway** (macOS 15+); after that it opens normally.
@@ -102,7 +107,7 @@ System Settings → Privacy & Security → **Open Anyway** (macOS 15+); after th
   and run through `--help`.
 - `catalina-self-hosted` — the real test, only when dispatched with `run_on_catalina`: it builds
   and runs `tools/macos_catalina_test.sh` on a self-hosted Mac with the labels
-  `self-hosted`, `macOS`, `catalina`.
+  `self-hosted`, `macos`, `catalina`.
 
 `macos-15-intel` is GitHub's Intel image; it runs macOS 15, **not** 10.15. GitHub has no Catalina
 image (macOS 13 was retired in December 2025, macOS 14 in November 2026). The Intel job therefore
@@ -116,13 +121,14 @@ In order of how directly it tests the target:
 1. **A real Intel Mac that supports Catalina** — MacBook (2015+), MacBook Air (2012+), MacBook Pro
    (2012+), Mac mini (2012+), iMac (2012+), iMac Pro, Mac Pro (2013). This is the only way to test
    the actual OS, and the script above is all it needs.
-2. **A macOS 10.15 VM on an Intel Mac** — VMware Fusion 12/13 (its macOS guests are Intel-only and
-   require Apple hardware) or VirtualBox 6.1/7 with a Catalina installer. Create a 10.15 VM, install
-   Xcode 12.4 or just the command line tools, and run the script. Apple's licence allows macOS VMs
-   only on Apple-branded hardware.
-3. **A cloud Intel Mac** — MacStadium, MacinCloud and AWS EC2 `mac1.metal` are real Mac minis. Ask
-   for macOS 10.15.7; EC2's `mac1` AMIs included Catalina. This is the only way to run the OS
-   without owning the hardware, and it is billed hourly.
+2. **A macOS 10.15 VM on an Intel Mac** — VMware Fusion 12/13 can run a Catalina guest on Apple
+   hardware, but its Metal acceleration for macOS guests starts with Big Sur; a Catalina VM has
+   **no Metal**, so it can run the CLI checks and `horizon-prepare`, not the launcher window or the
+   game renderer. VirtualBox's macOS guests are experimental and not recommended. Apple's licence
+   allows macOS VMs only on Apple-branded hardware.
+3. **A cloud Intel Mac** — MacStadium, MacinCloud and AWS EC2 `mac1.metal` are real Mac minis with
+   Metal. Ask for macOS 10.15.7; EC2's `mac1` AMIs included Catalina. This is the only way to run
+   the OS (and a real GPU) without owning the hardware, and it is billed hourly.
 4. **QEMU/OpenCore** — works on Intel hardware, but macOS guests on non-Apple hosts are not licensed
    by Apple. This project does not recommend it and CI cannot provide it.
 5. **GitHub Actions** — no Catalina runner. Use the Intel job for the build check, and register a
@@ -135,6 +141,9 @@ In order of how directly it tests the target:
   distances. The in-game Graphics screen has the same settings as on any platform.
 - The game needs resources prepared from the player's own Minecraft install (`horizon-prepare`);
   playing does not need Java, preparing does.
+- The **Mods** browser still reads Horizon's public mod registry (and, when reachable, its ratings);
+  that is functionality, not a promotion, and it needs the internet. The Play and Versions pages
+  work offline once a version is installed.
 - Catalina builds do not self-update the launcher (see above); the **game** still updates through
   the launcher as Nightlies.
 - An ad-hoc signature is not notarized. Without an Apple Developer ID that is the most a fork can
