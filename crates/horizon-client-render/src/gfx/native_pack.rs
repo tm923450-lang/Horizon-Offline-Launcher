@@ -117,7 +117,7 @@ impl NativePack {
             .as_ref()
             .filter(|d| option_on(constants, d.option.as_ref()))
             .filter(|_| terrain.pbr.is_some())
-            .map(|d| {
+            .and_then(|d| {
                 // No more cells than the height maps have texels.
                 let texels = terrain.pbr.map_or(16, |p| p[0].width());
                 let cells = chosen_cells(d, &report.manifest.options, constants)

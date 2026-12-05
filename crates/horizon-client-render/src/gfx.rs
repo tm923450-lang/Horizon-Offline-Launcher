@@ -161,6 +161,7 @@ mod animate;
 mod arena;
 pub mod capture;
 pub mod compositor;
+mod compute;
 pub(crate) mod core_lines;
 mod cull;
 mod end_sky;
@@ -2594,6 +2595,13 @@ impl Renderer {
             log::info!("Horizon: {split} block textures per array (the GPU's limit)");
         }
         let info = adapter.get_info();
+        // Switched off on Metal Intel GPUs whose compiler fails every compute kernel,
+        // and latched off after the first internal compiler error: sprites, entity
+        // poses, culling and frame generation then use their CPU paths.
+        let compute = compute::usable(
+            &adapter,
+            animate::SpriteAnimator::compute(&adapter, &device),
+        );
         crate::graphics::suggest_reduced_far_detail(crate::graphics::lod_capped(&info));
         let size = window.inner_size();
         let max_side = device.limits().max_texture_dimension_2d;
@@ -3307,7 +3315,7 @@ impl Renderer {
             sprite_mips,
             &sprite_textures,
             split,
-            animate::SpriteAnimator::compute(&adapter, &device),
+            compute && compute::available(),
         );
         let active_layer_words = animations.active_layer_words();
         let sprite_unused = device
@@ -4478,10 +4486,7 @@ impl Renderer {
             mapped_at_creation: false,
         });
         let entity_capacity = 1 << 14;
-        let entity_skin = entity_skin::EntitySkin::new(
-            &device,
-            animate::SpriteAnimator::compute(&adapter, &device),
-        );
+        let entity_skin = entity_skin::EntitySkin::new(&device, compute && compute::available());
         let entity_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Entity vertices"),
             size: entity_capacity * std::mem::size_of::<Vertex>() as u64,
@@ -4597,14 +4602,15 @@ impl Renderer {
         let translucent_batching = batchable && translucent_batching;
         let gpu_culling_offer = gpu_culling::offer(
             &adapter.get_info(),
-            gpu_culling::supported(
-                &adapter.get_info(),
-                device.features(),
-                adapter.get_downlevel_capabilities().flags,
-                &device.limits(),
-                multi_draw,
-                flat.as_ref().map(|f| f.min_sections),
-            ),
+            compute
+                && gpu_culling::supported(
+                    &adapter.get_info(),
+                    device.features(),
+                    adapter.get_downlevel_capabilities().flags,
+                    &device.limits(),
+                    multi_draw,
+                    flat.as_ref().map(|f| f.min_sections),
+                ),
             flat.is_some(),
         );
         // Not again after the device was lost in one of its frames, until Horizon restarts.
@@ -6603,7 +6609,7 @@ impl Renderer {
         let usable = match self.frame_gen_usable {
             Some(usable) => usable,
             None => {
-                let usable = frame_gen::can_run(&self.device);
+                let usable = compute::available() && frame_gen::can_run(&self.device);
                 self.frame_gen_usable = Some(usable);
                 usable
             }

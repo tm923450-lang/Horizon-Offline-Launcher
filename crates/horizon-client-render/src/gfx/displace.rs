@@ -458,7 +458,12 @@ impl Displacement {
         steps: bool,
         normals: &wgpu::TextureView,
         shadow: bool,
-    ) -> Self {
+    ) -> Option<Self> {
+        if !super::compute::available() {
+            return None;
+        }
+        let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
         let buffer = |label, size, usage| {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
@@ -590,7 +595,13 @@ impl Displacement {
             compilation_options: Default::default(),
             cache: None,
         });
-        Self {
+        let internal = pollster::block_on(internal.pop());
+        if let Some(e) = internal.or(pollster::block_on(validation.pop())) {
+            super::compute::note(&e);
+            log::warn!("Horizon renderer: displacement unavailable ({e})");
+            return None;
+        }
+        Some(Self {
             distance,
             vertices,
             sections,
@@ -599,7 +610,7 @@ impl Displacement {
             shadow,
             draw_layout,
             drawn: 0,
-        }
+        })
     }
 
     /// Copies the solid quads of `near` (nearest first) and picks this frame's in `encoder`.

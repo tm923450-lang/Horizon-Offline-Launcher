@@ -1,0 +1,262 @@
+# A Catalina-launcher release, built and tested on a real Intel Mac.
+#
+# Builds this branch's Intel client (macOS 10.15 target), puts it into Horizon's own Nightly
+# files, signs the checksums with a key made for this release, and builds the launcher with that
+# key and with this repository as its release source. Then, on the same Intel Mac:
+#
+#   - starts the client (with its normal GPU paths and with compute shaders forced off) to prove
+#     the renderer opens its device and builds its pipelines;
+#   - publishes the `nightly` release and runs the launcher's own signed download, so the install
+#     path players use is exercised, not just the build;
+#   - mounts the .dmg it just made and opens Horizon.app from it.
+#
+# Finally it publishes the DMG as the `catalina-launcher` pre-release. The launcher installs the
+# `nightly` build by itself; there is no game archive to import by hand.
+name: catalina-release
+
+on:
+  # A push to this one work branch publishes; any other run (a dispatch) says so with `publish`.
+  push:
+    branches: ['freebuff/bebd732b3385aefcfa7eb89c']
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish the Nightly and the launcher DMG'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: catalina-release
+  cancel-in-progress: false
+
+env:
+  HORIZON_TELEMETRY_URL: "off"
+  HORIZON_LAUNCHER_NO_SELF_UPDATE: "1"
+  MACOSX_DEPLOYMENT_TARGET: "10.15"
+  # The launcher reads its releases from this repository, where this workflow publishes the
+  # Nightly that carries the compute fix (backend::REPO's build-time override).
+  HORIZON_LAUNCHER_REPO: tm923450-lang/Horizon-Offline-Launcher
+
+jobs:
+  catalina:
+    name: build and test on Intel macOS
+    runs-on: macos-15-intel
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: catalina-release
+
+      - name: This build's date and version
+        run: |
+          echo "DATE=$(date -u +%F)" >> "$GITHUB_ENV"
+          echo "SHORT=${GITHUB_SHA:0:7}" >> "$GITHUB_ENV"
+          echo "VERSION=nightly-$(date -u +%F)-${GITHUB_SHA:0:7}" >> "$GITHUB_ENV"
+
+      - name: Build the client (macOS 10.15, Intel)
+        run: |
+          set -euo pipefail
+          export HORIZON_VERSION="nightly-$DATE"
+          export HORIZON_NIGHTLY="$DATE $SHORT"
+          cargo build --release --locked -p horizon-client --bin horizon-client
+          client=target/release/horizon-client
+          bash tools/check_macos_deployment.sh "$client"
+          MACOS_REQUIRE_ARCH=x86_64 bash tools/check_macos_deployment.sh "$client"
+          codesign --force --sign - "$client"
+          "$client" --help > /dev/null
+
+      - name: The renderer starts on this Mac's Metal (normal and compute-off paths)
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d)
+          mkdir -p "$work/resources" "$work/game"
+          smoke() {
+            label=$1
+            shift
+            log="$work/$label.log"
+            HORIZON_HOME="$work/home-$label" HORIZON_NO_AUDIO=1 "$@" > "$log" 2>&1 &
+            pid=$!
+            for _ in $(seq 1 60); do
+              kill -0 "$pid" 2>/dev/null || break
+              grep -qE "prepared game files are missing|Horizon: first frame" "$log" && { sleep 2; break; }
+              sleep 1
+            done
+            kill "$pid" 2>/dev/null || true
+            wait "$pid" 2>/dev/null || true
+            echo "--- $label ---"
+            cat "$log"
+            grep -q "Horizon renderer: creating the pipelines" "$log"
+            if grep -qE "panicked at|fatal runtime error|Abort trap|Segmentation fault" "$log"; then
+              echo "::error::$label stopped instead of falling back"
+              return 1
+            fi
+          }
+          game=(target/release/horizon-client --game-dir "$work/game" --resources "$work/resources")
+          smoke compute-on "${game[@]}"
+          HORIZON_NO_COMPUTE=1 smoke compute-off "${game[@]}"
+
+      - name: Horizon's Nightly files with this client in them
+        run: |
+          set -euo pipefail
+          base=https://github.com/gerdaroot/Horizon-Offline-Launcher/releases/download/nightly/horizon-macos-x64.zip
+          curl --fail --silent --show-error --location --retry 3 -o base.zip "$base"
+          rm -rf staging && mkdir staging
+          unzip -q base.zip -d staging
+          client=staging/horizon-macos-x64/horizon-client
+          cp target/release/horizon-client "$client"
+          chmod +x "$client"
+          codesign --force --sign - "$client"
+          mkdir -p dist
+          ditto -c -k --norsrc --noextattr --noqtn --keepParent staging/horizon-macos-x64 dist/horizon-macos-x64.zip
+
+      - name: Sign the checksums (a key made for this build, which this launcher trusts)
+        run: |
+          set -euo pipefail
+          key="$RUNNER_TEMP/release-key"
+          cargo run --locked --quiet -p horizon-release-sign -- \
+            keygen --public-out dist/ephemeral.pub > "$key"
+          cargo run --locked --quiet -p horizon-release-sign -- \
+            sign --tag nightly --also-for "$VERSION" --private-key "$key" dist/horizon-macos-x64.zip
+          rm -f "$key"
+          pub="$(cat dist/ephemeral.pub)"
+          cargo run --locked --quiet -p horizon-release-sign -- verify --tag nightly --key "$pub" dist
+          cargo run --locked --quiet -p horizon-release-sign -- \
+            verify --tag "$VERSION" --key "$pub" --signature SHA256SUMS.v2.sig dist
+
+      - name: Build the launcher that trusts that key and this repository
+        run: |
+          set -euo pipefail
+          {
+            printf '\n# The ephemeral key this Catalina launcher release was signed with.\n'
+            cat dist/ephemeral.pub
+          } >> crates/horizon-release-sign/release-keys.txt
+          (cd launcher && cargo build --release --locked)
+          launcher/target/release/horizon-launcher --version
+          strings launcher/target/release/horizon-launcher | grep -Fq "tm923450-lang/Horizon-Offline-Launcher"
+          strings launcher/target/release/horizon-launcher | grep -Fq "$(cat dist/ephemeral.pub)"
+
+      - name: Publish the Nightly
+        if: ${{ github.event_name == 'push' || inputs.publish }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          notes="This fork's game client (commit $SHORT) with the Metal compute fix for macOS 10.15
+          on Intel Macs, in Horizon's own Nightly files. Horizon Offline Launcher installs it by
+          itself; there is nothing to download here by hand."
+          if gh release view nightly > /dev/null 2>&1; then
+            gh release edit nightly --title "Nightly $DATE · $SHORT" --prerelease --notes "$notes"
+            gh release upload nightly \
+              dist/horizon-macos-x64.zip dist/SHA256SUMS dist/SHA256SUMS.sig dist/SHA256SUMS.v2.sig \
+              --clobber
+          else
+            gh release create nightly --prerelease --latest=false --target "$GITHUB_SHA" \
+              --title "Nightly $DATE · $SHORT" --notes "$notes" \
+              "dist/horizon-macos-x64.zip#Game files the launcher installs: macOS on Intel" \
+              dist/SHA256SUMS dist/SHA256SUMS.sig dist/SHA256SUMS.v2.sig
+          fi
+
+      - name: The launcher installs the Nightly on this Mac (signed download, checked)
+        if: ${{ github.event_name == 'push' || inputs.publish }}
+        run: |
+          set -euo pipefail
+          export HORIZON_LAUNCHER_HOME="$(mktemp -d)"
+          launcher=launcher/target/release/horizon-launcher
+          found=
+          for _ in $(seq 1 30); do
+            if "$launcher" --json versions | grep -q "\"tag\": \"$VERSION\""; then found=1; break; fi
+            sleep 2
+          done
+          [[ -n "$found" ]] || { echo "::error::$VERSION is not listed by the launcher"; exit 1; }
+          "$launcher" install "$VERSION"
+          test -x "$HORIZON_LAUNCHER_HOME/versions/$VERSION/horizon-client"
+          test -x "$HORIZON_LAUNCHER_HOME/versions/$VERSION/horizon-prepare"
+          test -f "$HORIZON_LAUNCHER_HOME/versions/$VERSION/research-lock.json"
+          cmp target/release/horizon-client "$HORIZON_LAUNCHER_HOME/versions/$VERSION/horizon-client"
+          codesign --verify --strict "$HORIZON_LAUNCHER_HOME/versions/$VERSION/horizon-client"
+          "$launcher" versions --installed
+
+      - name: Package Horizon.app and the .dmg
+        run: |
+          set -euo pipefail
+          python3 -m venv .dmg-venv
+          .dmg-venv/bin/pip install --quiet dmgbuild==1.6.5
+          export PATH="$PWD/.dmg-venv/bin:$PATH"
+          version="$(grep -m1 '^version = ' launcher/Cargo.toml | cut -d'"' -f2)"
+          bash packaging/macos/package.sh launcher/target/release/horizon-launcher "$version" dist x64
+
+      - name: The .dmg mounts, and Horizon.app opens from it
+        run: |
+          set -euo pipefail
+          hdiutil verify dist/horizon-launcher-macos-x64.dmg
+          mount="$(mktemp -d)"
+          hdiutil attach dist/horizon-launcher-macos-x64.dmg -nobrowse -readonly -mountpoint "$mount"
+          trap 'hdiutil detach "$mount" -quiet || true' EXIT
+          test -d "$mount/Horizon.app"
+          "$mount/Horizon.app/Contents/MacOS/horizon-launcher" --version
+          HORIZON_LAUNCHER_HOME="$(mktemp -d)" "$mount/Horizon.app/Contents/MacOS/horizon-launcher" \
+            > /tmp/horizon-window.log 2>&1 &
+          pid=$!
+          sleep 12
+          if ! kill -0 "$pid" 2>/dev/null; then
+            echo "Horizon.app exited before a window could be checked:"; cat /tmp/horizon-window.log; exit 1
+          fi
+          if grep -qiE 'panic|fatal error|error building metal|failed to (create|open) (a )?window' /tmp/horizon-window.log; then
+            cat /tmp/horizon-window.log; kill "$pid" || true; exit 1
+          fi
+          swift - <<'SWIFT' || { cat /tmp/horizon-window.log; kill "$pid" || true; exit 1; }
+          import CoreGraphics
+          import Foundation
+          let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+          let owners = Set(windows.compactMap { $0[kCGWindowOwnerName as String] as? String })
+          let found = owners.contains("Horizon") || owners.contains("horizon-launcher")
+          FileHandle.standardOutput.write("window owners: \(owners.sorted())\n".data(using: .utf8)!)
+          exit(found ? 0 : 1)
+          SWIFT
+          kill "$pid" || true
+          wait "$pid" 2>/dev/null || true
+
+      - name: Publish the launcher DMG
+        if: ${{ github.event_name == 'push' || inputs.publish }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=catalina-launcher
+          notes="Horizon Offline Launcher for Intel Macs on macOS 10.15.7 (Catalina), in a .dmg.
+          Open it, drag Horizon to Applications, then right-click Horizon › Open the first time
+          (the build is ad-hoc signed, not notarized).
+
+          Press Install on the Nightly it offers, then Prepare (it uses Minecraft 26.3 from your
+          own install, including Prism Launcher's) and Play. This launcher reads its releases from
+          this repository's nightly build, which carries the macOS 10.15 Metal compute fix, so
+          there is no game archive to import by hand."
+          if gh release view "$tag" > /dev/null 2>&1; then
+            gh release upload "$tag" \
+              dist/horizon-launcher-macos-x64.dmg dist/horizon-launcher-macos-x64.zip --clobber
+            gh release edit "$tag" --title "Horizon launcher for macOS Catalina (Intel)" \
+              --prerelease --notes "$notes"
+          else
+            gh release create "$tag" --prerelease --latest=false --target "$GITHUB_SHA" \
+              --title "Horizon launcher for macOS Catalina (Intel)" --notes "$notes" \
+              "dist/horizon-launcher-macos-x64.dmg#The installer: Horizon.app for macOS 10.15 (drag it to Applications)" \
+              "dist/horizon-launcher-macos-x64.zip#The same Horizon.app, zipped (what the launcher updates itself from)"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: horizon-catalina
+          path: |
+            dist/horizon-launcher-macos-x64.dmg
+            dist/horizon-launcher-macos-x64.zip
+            dist/horizon-macos-x64.zip
+            dist/SHA256SUMS
+          if-no-files-found: ignore

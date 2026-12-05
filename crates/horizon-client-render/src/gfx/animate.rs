@@ -89,7 +89,11 @@ impl SpriteAnimator {
         split: u32,
         compute: bool,
     ) -> Self {
-        let pipeline = if compute { pipeline(device) } else { None };
+        let pipeline = if compute && super::compute::available() {
+            pipeline(device)
+        } else {
+            None
+        };
         let limits = device.limits();
         let limit = if pipeline.is_some() {
             limits
@@ -405,6 +409,9 @@ impl SpriteAnimator {
 /// the layout is asked for — inside the scopes that error is caught, outside
 /// them it is uncaptured and panics (#3866).
 fn pipeline(device: &wgpu::Device) -> Option<(wgpu::ComputePipeline, wgpu::BindGroupLayout)> {
+    if !super::compute::available() {
+        return None;
+    }
     let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -424,6 +431,7 @@ fn pipeline(device: &wgpu::Device) -> Option<(wgpu::ComputePipeline, wgpu::BindG
     match internal.or(pollster::block_on(validation.pop())) {
         None => Some((pipeline, layout)),
         Some(e) => {
+            super::compute::note(&e);
             log::warn!("Horizon renderer: animated sprites drawn on the CPU ({e})");
             None
         }

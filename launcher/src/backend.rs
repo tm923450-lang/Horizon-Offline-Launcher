@@ -11,7 +11,13 @@ use std::sync::{Arc, Mutex};
 
 /// Game and launcher releases come from this fork (signed with its own key, release-keys.txt),
 /// never from upstream's `horizon-rust/horizon`: those would bring the account gate back.
-pub const REPO: &str = "gerdaroot/Horizon-Offline-Launcher";
+/// This fork's GitHub repository, whose releases the launcher installs and updates from. A build
+/// can point at another fork of it (`HORIZON_LAUNCHER_REPO=owner/repo` at build time): the
+/// Catalina DMG points at the repository whose Nightly carries the Intel compute fix.
+pub const REPO: &str = match option_env!("HORIZON_LAUNCHER_REPO") {
+    Some(repo) => repo,
+    None => "gerdaroot/Horizon-Offline-Launcher",
+};
 /// Horizon's own repository: native mods' sources and commits this fork doesn't have come from it.
 pub const UPSTREAM_REPO: &str = "horizon-rust/horizon";
 pub const README_URL: &str =

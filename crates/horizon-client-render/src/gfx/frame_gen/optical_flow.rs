@@ -167,6 +167,9 @@ fn whole(b: &wgpu::Buffer) -> wgpu::BindingResource<'_> {
 /// drivers (macOS 10.15 on Intel HD 4000) fail every compute kernel with an
 /// internal compiler error. Frame Generation checks it before switching on.
 pub(super) fn can_compile(device: &wgpu::Device) -> bool {
+    if !super::super::compute::available() {
+        return false;
+    }
     let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -187,6 +190,7 @@ pub(super) fn can_compile(device: &wgpu::Device) -> bool {
     match error {
         None => true,
         Some(e) => {
+            super::super::compute::note(&e);
             log::warn!("Horizon renderer: optical flow unavailable ({e})");
             false
         }

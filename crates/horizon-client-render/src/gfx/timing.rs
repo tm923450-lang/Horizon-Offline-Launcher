@@ -106,6 +106,9 @@ impl GpuTimer {
             .contains(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS)
         {
             None
+        } else if !super::compute::available() {
+            // Its only marker is a compute kernel, and this GPU's compiler fails those.
+            return None;
         } else {
             // A driver that cannot compile the marker (macOS 10.15's Metal
             // compiler on Intel HD 4000 fails every compute kernel) leaves
@@ -126,6 +129,7 @@ impl GpuTimer {
             });
             let internal = pollster::block_on(internal.pop());
             if let Some(e) = internal.or(pollster::block_on(validation.pop())) {
+                super::compute::note(&e);
                 log::warn!("Horizon renderer: GPU frame timing off ({e})");
                 return None;
             }

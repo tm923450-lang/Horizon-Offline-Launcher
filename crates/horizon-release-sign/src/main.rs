@@ -5,6 +5,7 @@
 //!
 //!     horizon-release-sign verify --tag v2026.10.19 [--key <base64>] [--signature <file>] [--publishing] <folder>
 //!     horizon-release-sign keygen --public-out key.pub | gh secret set RELEASE_SIGNING_KEY --env release
+//!     horizon-release-sign sign --tag nightly [--also-for <nightly-version>] --private-key key.b64 <files...>
 //!
 //! `verify` checks SHA256SUMS.sig (or `--signature`, e.g. a Nightly's SHA256SUMS.v2.sig with
 //! `--tag nightly-<date>-<commit>`) and every file SHA256SUMS lists with the keys built in from
@@ -12,7 +13,10 @@
 //! may go out unsigned, or signed with a key nobody can check yet, only while release-keys.txt
 //! lists no key; once it lists one, anything launchers would refuse fails the release.
 
-use horizon_release_sign::{SIGNATURE, SUMS, Sha256, SigningKey, parse_keys, trusted_keys, verify};
+use horizon_release_sign::{
+    SIGNATURE, SIGNATURE_V2, SUMS, Sha256, SigningKey, is_nightly_build, parse_keys, trusted_keys,
+    verify,
+};
 use std::io::{IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -22,9 +26,11 @@ fn main() -> ExitCode {
     let result = match args.first().map(String::as_str) {
         Some("verify") => check_folder(&args[1..]),
         Some("keygen") => keygen(&args[1..]),
+        Some("sign") => sign(&args[1..]),
         _ => Err(
             "usage: horizon-release-sign verify --tag <tag> [--key <base64>]... [--signature <file>] \
-             [--publishing] <folder> | keygen --public-out <file>"
+             [--publishing] <folder> | keygen --public-out <file> | sign --tag <tag> \
+             [--also-for <nightly-version>] --private-key <file> <files...>"
                 .into(),
         ),
     };
@@ -128,6 +134,71 @@ fn check_folder(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// Signs the checksums of `files` (which must share a folder) for `--tag` with the PKCS#8 key in
+/// `--private-key`, writing SHA256SUMS and SHA256SUMS.sig beside them; `--also-for
+/// <nightly-version>` also writes SHA256SUMS.v2.sig, signed for that Nightly's own version.
+fn sign(args: &[String]) -> Result<(), String> {
+    let (tags, rest) = options(args, "--tag");
+    let tag = tags.into_iter().next().ok_or("--tag <tag> is needed")?;
+    let (also, rest) = options(&rest, "--also-for");
+    let also = also.into_iter().next();
+    if let Some(version) = &also
+        && !is_nightly_build(version)
+    {
+        return Err(format!(
+            "--also-for {version:?} is not a Nightly's nightly-<date>-<commit>"
+        ));
+    }
+    let (keys, files) = options(&rest, "--private-key");
+    let key_path = keys
+        .into_iter()
+        .next()
+        .ok_or("--private-key <file> is needed")?;
+    let first = files.first().ok_or("sign needs the release's files")?;
+    let first = PathBuf::from(first);
+    let dir = first.parent().unwrap_or(Path::new("."));
+    let mut sums = String::new();
+    for file in &files {
+        let path = PathBuf::from(file);
+        if path.parent().unwrap_or(Path::new(".")) != dir {
+            return Err(format!(
+                "{}: every file must be in {}",
+                path.display(),
+                dir.display()
+            ));
+        }
+        let name = path
+            .file_name()
+            .ok_or_else(|| format!("{}: not a file", path.display()))?;
+        sums.push_str(&format!(
+            "{}  {}\n",
+            file_hash(&path)?,
+            name.to_string_lossy()
+        ));
+    }
+    let key = SigningKey::from_base64(
+        &std::fs::read_to_string(&key_path).map_err(|e| format!("{key_path}: {e}"))?,
+    )?;
+    std::fs::write(dir.join(SUMS), &sums).map_err(|e| format!("{SUMS}: {e}"))?;
+    std::fs::write(dir.join(SIGNATURE), key.sign(&tag, sums.as_bytes()) + "\n")
+        .map_err(|e| format!("{SIGNATURE}: {e}"))?;
+    if let Some(version) = &also {
+        std::fs::write(
+            dir.join(SIGNATURE_V2),
+            key.sign(version, sums.as_bytes()) + "\n",
+        )
+        .map_err(|e| format!("{SIGNATURE_V2}: {e}"))?;
+    }
+    println!(
+        "{tag}: signed {} file(s){}",
+        files.len(),
+        also.map_or(String::new(), |v| format!(
+            ", and for {v} in {SIGNATURE_V2}"
+        ))
+    );
+    Ok(())
+}
+
 /// Prints a new private key to stdout, which must be a pipe (into `gh secret set`), never a
 /// terminal, and writes its public key to `--public-out`.
 fn keygen(args: &[String]) -> Result<(), String> {
@@ -147,4 +218,77 @@ fn keygen(args: &[String]) -> Result<(), String> {
     out.write_all(secret.as_bytes())
         .and_then(|()| out.flush())
         .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("horizon-sign-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// What `sign` writes verifies for both messages, and for nothing else.
+    #[test]
+    fn signing_writes_the_channel_and_the_nightly_signature() {
+        let dir = scratch("sign");
+        let game = dir.join("horizon-macos-x64.zip");
+        std::fs::write(&game, b"game files").unwrap();
+        let (key, secret) = SigningKey::generate().unwrap();
+        let key_file = dir.join("key");
+        std::fs::write(&key_file, secret).unwrap();
+        const VERSION: &str = "nightly-2026-12-05-50c4c2d";
+        sign(&[
+            "--tag".into(),
+            "nightly".into(),
+            "--also-for".into(),
+            VERSION.into(),
+            "--private-key".into(),
+            key_file.to_string_lossy().into_owned(),
+            game.to_string_lossy().into_owned(),
+        ])
+        .unwrap();
+        let sums = std::fs::read(dir.join(SUMS)).unwrap();
+        let channel = std::fs::read_to_string(dir.join(SIGNATURE)).unwrap();
+        let nightly = std::fs::read_to_string(dir.join(SIGNATURE_V2)).unwrap();
+        let keys = [key.public()];
+        let listed = verify("nightly", &sums, &channel, &keys).unwrap();
+        assert_eq!(
+            listed,
+            [("horizon-macos-x64.zip".into(), file_hash(&game).unwrap())]
+        );
+        assert!(verify(VERSION, &sums, &nightly, &keys).is_ok());
+        assert!(verify(VERSION, &sums, &channel, &keys).is_err());
+        assert!(verify("nightly", &sums, &nightly, &keys).is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn only_a_nightly_version_is_signed_for_itself() {
+        let dir = scratch("also-for");
+        let game = dir.join("a.zip");
+        std::fs::write(&game, b"x").unwrap();
+        let (_, secret) = SigningKey::generate().unwrap();
+        let key_file = dir.join("key");
+        std::fs::write(&key_file, secret).unwrap();
+        let args = |version: &str| {
+            vec![
+                "--tag".to_string(),
+                "nightly".to_string(),
+                "--also-for".to_string(),
+                version.to_string(),
+                "--private-key".to_string(),
+                key_file.to_string_lossy().into_owned(),
+                game.to_string_lossy().into_owned(),
+            ]
+        };
+        for version in ["nightly", "nightly-2026-12-05", "v0.2.97"] {
+            assert!(sign(&args(version)).is_err(), "{version}");
+        }
+        assert!(sign(&args("nightly-2026-12-05-50c4c2d")).is_ok());
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

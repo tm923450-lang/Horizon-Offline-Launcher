@@ -841,6 +841,9 @@ impl BoxTest {
         color: wgpu::TextureFormat,
         compute: &wgpu::BindGroupLayout,
     ) -> Option<Self> {
+        if !super::compute::available() {
+            return None;
+        }
         let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
         let entry = |binding, visibility, ty| wgpu::BindGroupLayoutEntry {
@@ -934,6 +937,7 @@ impl BoxTest {
         });
         let internal = pollster::block_on(internal.pop());
         if let Some(e) = internal.or(pollster::block_on(validation.pop())) {
+            super::compute::note(&e);
             log::warn!("Horizon renderer: GPU culling's occlusion test unavailable ({e})");
             return None;
         }
@@ -1024,6 +1028,9 @@ impl GpuCulling {
     /// buffers is missing (caught, not raised: raised errors are fatal). `test`:
     /// the world pass's colour format, where frames can run the occlusion test.
     pub fn new(device: &wgpu::Device, test: Option<wgpu::TextureFormat>) -> Option<Self> {
+        if !super::compute::available() {
+            return None;
+        }
         let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
         let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
@@ -1073,6 +1080,7 @@ impl GpuCulling {
         });
         let internal = pollster::block_on(internal.pop());
         if let Some(e) = internal.or(pollster::block_on(validation.pop())) {
+            super::compute::note(&e);
             log::warn!("Horizon renderer: GPU culling unavailable ({e})");
             return None;
         }

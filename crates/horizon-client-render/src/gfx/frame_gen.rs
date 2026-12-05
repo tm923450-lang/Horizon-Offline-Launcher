@@ -106,7 +106,9 @@ pub struct Camera {
 /// the renderer when the first generated frame is made. One representative
 /// kernel per shader module is enough to tell.
 pub(super) fn can_run(device: &wgpu::Device) -> bool {
-    interpolation::can_compile(device) && optical_flow::can_compile(device)
+    super::compute::available()
+        && interpolation::can_compile(device)
+        && optical_flow::can_compile(device)
 }
 
 impl FrameGen {

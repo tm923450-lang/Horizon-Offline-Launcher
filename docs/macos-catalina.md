@@ -42,16 +42,20 @@ untouched.
   `horizon-ctl` and `horizon-prepare` all declare macOS 10.12.0 (checked with the Mach-O load
   commands), so resource preparation works on Catalina too. The minimum OS is now enforced by the
   build and checked by CI.
-- **Compute kernels fail soft on old Metal drivers.** macOS 10.15's Metal compiler on Intel HD 4000
-  (and some other pre-Big Sur Intel GPUs) answers Horizon's compute kernels with `Compiler
-  encountered an internal error` while their pipelines are built; wgpu's default error handler made
-  the first one a fatal panic on the loading screen. Those kernels only speed up optional paths —
-  one index list per frame (flat section draws), animated sprites, GPU entity skinning, GPU culling
-  and frame timing — and their compute pipelines are built under a validation/internal error scope,
-  with a CPU, per-section or no-timing path behind them (flat draws now are too). Frame Generation
+- **Compute kernels fail soft on old Metal drivers.** macOS 10.15's Metal compiler on Intel HD
+  Graphics (HD 4000/5000/4600, Iris) answers Horizon's compute kernels with `Compiler encountered an
+  internal error` while their pipelines are built; wgpu's default error handler made the first one a
+  fatal panic on the loading screen. Those kernels only speed up optional paths — one index list per
+  frame (flat section draws), animated sprites, GPU entity skinning, GPU culling, displacement in
+  shader packs and frame timing — and each compute pipeline is built under a validation/internal
+  error scope, with a CPU, per-section or no-timing path behind it. On those Intel Metal GPUs all
+  compute shaders are switched off before the first pipeline is built (`gfx/compute.rs`), and the
+  first internal compiler error anywhere switches the rest off for the session. Frame Generation
   (FSR 3.1) is checked once before it is switched on and stays off where its pipelines cannot be
-  built. The game logs, for example, `flat terrain draws unavailable on this GPU; drawing sections
-  one by one` and keeps rendering.
+  built. `HORIZON_NO_COMPUTE=1` forces the same safe path on any Mac; `HORIZON_COMPUTE=1` forces
+  compute on for A/B checks. The game logs, for example, `compute shaders off on Intel HD Graphics
+  4000 (Metal's compiler fails them on this GPU); sprites, entity poses, culling and frame
+  generation use the CPU`, and keeps rendering.
 
 ## Build
 
@@ -127,8 +131,26 @@ System Settings → Privacy & Security → **Open Anyway** (macOS 15+); after th
 
 `macos-15-intel` is GitHub's Intel image; it runs macOS 15, **not** 10.15. GitHub has no Catalina
 image (macOS 13 was retired in December 2025, macOS 14 in November 2026). The Intel job therefore
-proves that a Catalina-targeted binary builds and starts on Intel macOS; only a Catalina machine
-proves the last mile.
+proves that a Catalina-targeted binary builds, opens its Metal device, builds every pipeline (with
+compute and with `HORIZON_NO_COMPUTE=1`) and starts on Intel macOS; only a Catalina machine proves
+the last mile.
+
+`.github/workflows/catalina-release.yml` is the launcher-and-game release run for that machine
+class. On `macos-15-intel` it builds the Intel client and launcher, starts the renderer both ways,
+publishes the fork's signed `nightly` game build, installs it through the launcher's own signed
+download (the same code path players use), packages `Horizon.app` in a `.dmg`, mounts the `.dmg` and
+opens the app from it, then publishes both as pre-releases. That is the closest test to Catalina
+available without Catalina hardware: the OS and GPU are still macOS 15 on Apple's virtualized
+Intel GPU, so it cannot reproduce a 10.15 Metal-compiler bug — the compute-off rule above is what
+covers that — but every path around the compiler is exercised for real.
+
+## Installing the Catalina launcher
+
+Download `horizon-launcher-macos-x64.dmg` from this repository's `catalina-launcher` pre-release,
+open it and drag **Horizon** to **Applications**. The launcher reads its releases from this fork:
+the current Nightly there is built with the compute fix, so **Install** on it, then **Prepare**
+(using Minecraft 26.3 from the official launcher or from Prism Launcher, MultiMC, the Modrinth App
+or ATLauncher — it finds them by itself) and **Play**. Nothing needs to be imported by hand.
 
 ## Getting a 10.15.7 machine to test on
 
@@ -145,6 +167,9 @@ In order of how directly it tests the target:
 3. **A cloud Intel Mac** — MacStadium, MacinCloud and AWS EC2 `mac1.metal` are real Mac minis with
    Metal. Ask for macOS 10.15.7; EC2's `mac1` AMIs included Catalina. This is the only way to run
    the OS (and a real GPU) without owning the hardware, and it is billed hourly.
+   GitHub Actions' `macos-15-intel` image is what this repository uses instead: no 10.15, but a real
+   Intel Mac VM with a Metal device, used by `catalina-release.yml` to run the launcher, the
+   installer and the renderer on every release (see above).
 4. **QEMU/OpenCore** — works on Intel hardware, but macOS guests on non-Apple hosts are not licensed
    by Apple. This project does not recommend it and CI cannot provide it.
 5. **GitHub Actions** — no Catalina runner. Use the Intel job for the build check, and register a

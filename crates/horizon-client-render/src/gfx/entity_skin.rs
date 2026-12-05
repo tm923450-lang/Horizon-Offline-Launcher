@@ -226,6 +226,7 @@ impl EntitySkin {
     pub(super) fn new(device: &wgpu::Device, compute: bool) -> Option<Self> {
         // HORIZON_NO_ENTITY_SKIN: every model on the CPU path (A/B runs, a driver's bug).
         if !compute
+            || !super::compute::available()
             || device.limits().max_storage_buffers_per_shader_stage < 4
             || std::env::var_os("HORIZON_NO_ENTITY_SKIN").is_some()
         {
@@ -248,6 +249,7 @@ impl EntitySkin {
         let layout = pipeline.get_bind_group_layout(0);
         let internal = pollster::block_on(internal.pop());
         if let Some(e) = internal.or(pollster::block_on(validation.pop())) {
+            super::compute::note(&e);
             log::warn!("Horizon renderer: entity models posed on the CPU ({e})");
             return None;
         }
