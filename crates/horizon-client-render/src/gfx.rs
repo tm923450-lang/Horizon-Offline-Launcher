@@ -4499,38 +4499,42 @@ impl Renderer {
             flat_wanted,
         );
         // Sections as one index list per frame where multi-draw is emulated.
-        let mut flat = flat_wanted.then(|| {
-            let buffers = [Some(wgpu::VertexBufferLayout {
-                array_stride: std::mem::size_of::<TerrainVertex>() as u64,
-                step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &TERRAIN_ATTRIBUTES,
-            })];
-            let info = adapter.get_info();
-            let min_sections = if flat::is_broken_intel_vulkan(&info)
-                || std::env::var("HORIZON_FLAT_DRAWS").as_deref() == Ok("1")
-            {
-                0
-            } else if flat::for_vanilla(&info) {
-                flat::MIN_SECTIONS
-            } else {
-                // Only a shader pack's terrain and shadow pass draw flat here.
-                usize::MAX
-            };
-            flat::Flat::new(
-                &device,
-                &bindings,
-                arena.page_vertices(),
-                min_sections,
-                |layout, label, vertex, fragment, blend, cull, pulled| {
-                    let buffers: &[Option<wgpu::VertexBufferLayout<'_>>] =
-                        if pulled { &[] } else { &buffers };
-                    pipeline_in(
-                        layout, label, vertex, fragment, buffers, tri, cull, true, true, blend,
-                    )
-                },
-                |layout, label, vertex, fragment| solid_in(layout, label, vertex, fragment, &[]),
-            )
-        });
+        let mut flat = flat_wanted
+            .then(|| {
+                let buffers = [Some(wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<TerrainVertex>() as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &TERRAIN_ATTRIBUTES,
+                })];
+                let info = adapter.get_info();
+                let min_sections = if flat::is_broken_intel_vulkan(&info)
+                    || std::env::var("HORIZON_FLAT_DRAWS").as_deref() == Ok("1")
+                {
+                    0
+                } else if flat::for_vanilla(&info) {
+                    flat::MIN_SECTIONS
+                } else {
+                    // Only a shader pack's terrain and shadow pass draw flat here.
+                    usize::MAX
+                };
+                flat::Flat::new(
+                    &device,
+                    &bindings,
+                    arena.page_vertices(),
+                    min_sections,
+                    |layout, label, vertex, fragment, blend, cull, pulled| {
+                        let buffers: &[Option<wgpu::VertexBufferLayout<'_>>] =
+                            if pulled { &[] } else { &buffers };
+                        pipeline_in(
+                            layout, label, vertex, fragment, buffers, tri, cull, true, true, blend,
+                        )
+                    },
+                    |layout, label, vertex, fragment| {
+                        solid_in(layout, label, vertex, fragment, &[])
+                    },
+                )
+            })
+            .flatten();
         // With flat draws' page groups the per-section solid draws read their vertices from
         // the page too (`Flat::page_group`), in either layout of the solid quads
         // (`mesher::packed`): only the origins stay a vertex buffer, at slot 1.

@@ -38,10 +38,18 @@ untouched.
   still opens its community registry pages (see Known limits).
 - **The game already guards newer Metal APIs.** wgpu-hal checks `available!(macos = …)` for every
   Metal 3/Metal 4 feature, and the `MTLResidencySet` code is only reachable from ray tracing, which
-  the game never uses. winit 0.30 targets 10.15. No source change was needed for the game; the
-  shipped Nightly's `horizon-client`, `horizon-ctl` and `horizon-prepare` all declare macOS 10.12.0
-  (checked with the Mach-O load commands), so resource preparation works on Catalina too. The
-  minimum OS is now enforced by the build and checked by CI.
+  the game never uses. winit 0.30 targets 10.15. The shipped Nightly's `horizon-client`,
+  `horizon-ctl` and `horizon-prepare` all declare macOS 10.12.0 (checked with the Mach-O load
+  commands), so resource preparation works on Catalina too. The minimum OS is now enforced by the
+  build and checked by CI.
+- **Compute kernels fail soft on old Metal drivers.** macOS 10.15's Metal compiler on Intel HD 4000
+  (and some other pre-Big Sur Intel GPUs) answers Horizon's compute kernels with `Compiler
+  encountered an internal error` while their pipelines are built; wgpu's default error handler made
+  the first one a fatal panic on the loading screen. Those kernels only speed up optional paths —
+  one index list per frame (flat section draws), animated sprites, GPU entity skinning and GPU
+  culling — and each is already built under a validation/internal error scope with a CPU or
+  per-section path behind it (flat draws now are too). The game logs, for example, `flat terrain
+  draws unavailable on this GPU; drawing sections one by one` and keeps rendering.
 
 ## Build
 
@@ -144,7 +152,9 @@ In order of how directly it tests the target:
 ## Known limits
 
 - 2012–2015 Intel GPUs (HD 4000/5000/Iris) support Metal, so the game runs, but at low render
-  distances. The in-game Graphics screen has the same settings as on any platform.
+  distances. The in-game Graphics screen has the same settings as on any platform. Where their
+  Metal compiler cannot build a compute kernel (see above), the CPU or per-section fallback keeps
+  the frame correct and costs performance.
 - The game needs resources prepared from the player's own Minecraft install (`horizon-prepare`);
   playing does not need Java, preparing does.
 - The **Mods** browser still reads Horizon's public mod registry (and, when reachable, its ratings);

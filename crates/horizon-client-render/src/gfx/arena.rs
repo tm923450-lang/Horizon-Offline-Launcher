@@ -1047,7 +1047,12 @@ mod tests {
                 hdr: None,
             }
         };
-        let mut flat = flat::Flat::new(&device, &terrain_layout, 4 * GRAIN, 0, pipeline, solid);
+        let Some(mut flat) =
+            flat::Flat::new(&device, &terrain_layout, 4 * GRAIN, 0, pipeline, solid)
+        else {
+            eprintln!("no compute shader support: skipped");
+            return;
+        };
         let stride = std::mem::size_of::<crate::mesher::TerrainVertex>() as u64;
         let mut translucent = Arena::translucent(&device, stride, 4 * GRAIN);
         translucent.page_limit = 4 * GRAIN;
