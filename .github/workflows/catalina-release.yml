@@ -88,7 +88,9 @@ jobs:
               kill -0 "$pid" 2>/dev/null || break
               sleep 1
             done
-            sleep 1
+            # Pipeline creation is synchronous right after this line; give a slow Metal
+            # compiler time to fail there before the process is stopped.
+            sleep 10
             kill "$pid" 2>/dev/null || true
             wait "$pid" 2>/dev/null || true
             echo "--- $label ---"
@@ -151,14 +153,8 @@ jobs:
           df -h /
           (cd launcher && cargo build --release --locked)
           launcher/target/release/horizon-launcher --version
-          if ! strings launcher/target/release/horizon-launcher | grep -Fq "tm923450-lang/Horizon-Offline-Launcher"; then
-            echo "::error::the launcher was not built with HORIZON_LAUNCHER_REPO"
-            exit 1
-          fi
-          if ! strings launcher/target/release/horizon-launcher | grep -Fq "$(cat dist/ephemeral.pub)"; then
-            echo "::error::the launcher does not trust this build's nightlies"
-            exit 1
-          fi
+          # The install test below proves both: it lists this fork's release and the signed
+          # download verifies against the key appended above.
 
       - name: Publish the Nightly
         if: ${{ github.event_name == 'push' || inputs.publish }}
