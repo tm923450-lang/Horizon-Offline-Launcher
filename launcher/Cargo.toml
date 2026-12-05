@@ -12,8 +12,11 @@ description = "Horizon Offline Launcher: installs, prepares and starts Horizon w
 horizon-mod-api-gen = { path = "../crates/horizon-mod-api-gen" }
 # GPUI Fast (longbridge/gpui-fast): Zed's GPUI with retained views and cached scroll layers, under
 # its own name. wgpu renders on Linux, not blade (#3812).
-gpui = { package = "gpui-fast", version = "0.1.13" }
-gpui_platform = { package = "gpui-fast-platform", version = "0.1.13", features = ["wayland", "x11", "font-kit"] }
+# 0.1.12 is the last release whose macOS backend targets 10.15: 0.1.13 moved the Apple renderer to
+# objc2-metal and needs macOS 12 and Xcode 26, which leaves Catalina (10.15.7) unable to start it.
+# Pinned exactly so a cargo update cannot quietly raise the launcher's minimum OS again.
+gpui = { package = "gpui-fast", version = "=0.1.12" }
+gpui_platform = { package = "gpui-fast-platform", version = "=0.1.12", features = ["wayland", "x11", "font-kit"] }
 ureq = { version = "2", features = ["json", "tls"], default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

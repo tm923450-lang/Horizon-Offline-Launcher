@@ -84,11 +84,13 @@ pub fn set_official_server(address: &str) {
 }
 
 fn official_server() -> String {
+    // Empty unless a link set one: this unbranded build does not fall back to another project's
+    // server, so nothing is pinged before the (always empty) links arrive.
     OFFICIAL_SERVER
         .read()
         .unwrap_or_else(|e| e.into_inner())
         .clone()
-        .unwrap_or_else(|| crate::server_list::OFFICIAL_ADDRESS.to_owned())
+        .unwrap_or_default()
 }
 
 /// A server's players by its server-list status ping, as the game's Multiplayer list sends it
@@ -117,15 +119,18 @@ pub fn watch_official(tx: std::sync::mpsc::Sender<backend::Msg>) {
     if horizon_telemetry::endpoint().is_none() {
         return;
     }
-    std::thread::spawn(move || {
-        while tx
-            .send(backend::Msg::OfficialPlayers(official_players(
-                &official_server(),
-            )))
-            .is_ok()
-        {
-            std::thread::sleep(horizon_telemetry::live::INTERVAL);
+    std::thread::spawn(move || loop {
+        let address = official_server();
+        if address.is_empty() {
+            return;
         }
+        if tx
+            .send(backend::Msg::OfficialPlayers(official_players(&address)))
+            .is_err()
+        {
+            return;
+        }
+        std::thread::sleep(horizon_telemetry::live::INTERVAL);
     });
 }
 

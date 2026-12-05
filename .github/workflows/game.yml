@@ -97,12 +97,14 @@ jobs:
             os: macos-15
             asset: horizon-macos-arm64.zip
             client: horizon-client
-          # Intel Macs: the same runner, another target.
+          # Intel Macs natively, targeting macOS 10.15.7 (Catalina): docs/macos-catalina.md.
+          # GitHub's Intel image exists through August 2027; after that this job needs a
+          # self-hosted Intel Mac or the arm64 runner's x86_64 cross build.
           - name: macos-x64
-            os: macos-15
-            target: x86_64-apple-darwin
+            os: macos-15-intel
             asset: horizon-macos-x64.zip
             client: horizon-client
+            macos_min: "10.15"
     runs-on: ${{ matrix.os }}
     continue-on-error: ${{ matrix.optional == true }}
     timeout-minutes: 180
@@ -127,12 +129,20 @@ jobs:
       - name: ALSA and udev headers
         if: runner.os == 'Linux'
         run: bash "$GITHUB_WORKSPACE/tools/ci/apt_install.sh" libasound2-dev libudev-dev
+      - name: Catalina deployment target (Intel Macs)
+        if: matrix.macos_min
+        run: echo "MACOSX_DEPLOYMENT_TARGET=${{ matrix.macos_min }}" >> "$GITHUB_ENV"
       - name: Build the client
         run: |
           target=(); [[ -n "${{ matrix.target }}" ]] && target=(--target "${{ matrix.target }}")
           cargo build --release --locked -p horizon-client --bin horizon-client "${target[@]}"
           out=target/release; [[ -n "${{ matrix.target }}" ]] && out="target/${{ matrix.target }}/release"
           echo "CLIENT=$out/${{ matrix.client }}" >> "$GITHUB_ENV"
+      - name: Catalina minimum OS (Intel Macs)
+        if: matrix.macos_min
+        run: |
+          bash tools/check_macos_deployment.sh "$CLIENT"
+          MACOS_REQUIRE_ARCH=x86_64 bash tools/check_macos_deployment.sh "$CLIENT"
       - uses: actions/download-artifact@v4
         with:
           name: upstream

@@ -18,6 +18,11 @@ use crate::glass_ui as ui;
 use gpui::RenderImage;
 use horizon_cosmetics::prefs::{self, Others, Prefs};
 use horizon_cosmetics::{Item, Slot, Texture};
+
+/// This build has no shop: the Wardrobe and Shop pages stay out of the top bar, and the launcher
+/// never asks the cosmetics service about them. `HORIZON_COSMETICS=1` still shows a page for the
+/// code's screenshots, but the normal window has no store.
+const SHOP_SHOWN: bool = false;
 use horizon_launcher::wardrobe::{Catalogue, Change, ClaimState, Error, Saved, Service, Session};
 use horizon_theme::glass::{fill, ink, radius};
 use std::collections::HashMap;
@@ -452,6 +457,9 @@ impl Launcher {
     /// answer, or the selected account's own (a preview for it, a claim), from this visit or kept
     /// on disk.
     pub(super) fn wardrobe_shown(&self) -> bool {
+        if !SHOP_SHOWN {
+            return false;
+        }
         let own = (self.wardrobe.as_ref())
             .and_then(|w| w.saved.me.as_ref())
             .map(|m| &m.claim)
@@ -467,6 +475,9 @@ impl Launcher {
     /// (`GET /v1/shop`, no session, nothing about the player), and read the selected account's
     /// own last answer from disk. Offline, the last answer stands.
     pub(super) fn watch_shop(&self, cx: &mut Context<Self>) {
+        if !SHOP_SHOWN {
+            return;
+        }
         cx.spawn(async move |this, cx| loop {
             let Ok(uuid) = this.update(cx, |this, _| this.wardrobe_account().map(|a| a.uuid))
             else {

@@ -873,9 +873,9 @@ pub fn installable_updates(releases: &[Release]) -> Vec<Release> {
 /// How often a launcher left open looks for new releases: they come out several times a day.
 pub const CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 
-/// The community, sponsor and website links and the official server's address, from
-/// `launcher/links.json` on main, so they can change without a launcher release. An empty address
-/// hides its button (an empty `official_server`: no official server offered).
+/// The optional links (community, sponsor, website) and the official server's address. This fork
+/// ships unbranded, so every one of them is empty and every surface that would show one stays
+/// hidden; the fields remain so saved settings and the CLI keep one shape.
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct Links {
     pub discord: String,
@@ -889,17 +889,14 @@ pub struct Links {
 }
 
 impl Default for Links {
-    /// What the launcher uses until (or unless) it can read links.json.
+    /// No third-party links and no official server: a plain launcher with no brands or ads.
     fn default() -> Self {
         Self {
-            discord: "https://discord.gg/playhorizon".into(),
-            sponsor: "https://github.com/sponsors/ludovic111".into(),
-            website: "https://playhorizon.dev".into(),
-            official_server: crate::server_list::OFFICIAL_ADDRESS.into(),
-            official_server_previous: crate::server_list::OFFICIAL_PREVIOUS
-                .iter()
-                .map(|a| a.to_string())
-                .collect(),
+            discord: String::new(),
+            sponsor: String::new(),
+            website: String::new(),
+            official_server: String::new(),
+            official_server_previous: Vec::new(),
         }
     }
 }
@@ -936,13 +933,11 @@ impl Links {
     }
 }
 
-/// The links from main, or the built-in ones when offline.
+/// The launcher's links: always the built-in, empty set. They used to be fetched from
+/// `launcher/links.json` on main; that made a fork's window fetch another project's promotional
+/// links, so this build does not read them at all.
 pub fn links() -> Links {
-    let url = format!("https://raw.githubusercontent.com/{REPO}/main/launcher/links.json");
-    get(&url)
-        .ok()
-        .and_then(|r| r.into_string().ok())
-        .map_or_else(Links::default, |text| Links::parse(&text))
+    Links::default()
 }
 
 /// The launcher's data folder; `HORIZON_LAUNCHER_HOME` overrides it (for tests and scripts).
@@ -2935,6 +2930,8 @@ pub fn client_command(tag: &str) -> Command {
     strip_launcher_render_env(&mut cmd);
     cmd.current_dir(&home)
         .env("HORIZON_HOME", &home)
+        // This unbranded build has no cosmetics shop; the game makes no service calls for them.
+        .env("HORIZON_COSMETICS", "0")
         .env_remove("HORIZON_ACCOUNT_SESSIONS")
         .arg("--resources")
         .arg(resources(tag));
@@ -2968,7 +2965,8 @@ fn client_program(tag: &str) -> PathBuf {
 
 pub fn server_command(tag: &str, folder: &Path) -> Command {
     let mut cmd = Command::new(version_dir(tag).join(CLIENT));
-    cmd.current_dir(folder)
+    cmd.env("HORIZON_COSMETICS", "0")
+        .current_dir(folder)
         .arg("--resources")
         .arg(resources(tag))
         .args(["--dedicated", "--nogui"]);
@@ -3347,7 +3345,39 @@ pub fn launcher_update(releases: &[Release]) -> Option<Release> {
     launcher_update_from(releases, &own_tag())
 }
 
+/// Whether this machine may run a launcher release from after 2026-11-02. Those use GPUI Fast
+/// 0.1.13, whose Apple renderer needs macOS 12; this build keeps working on macOS 10.15 and must
+/// never replace itself with one that cannot start. Catalina copies update by downloading a
+/// Catalina build (docs/macos-catalina.md); every other system updates as before.
+pub fn launcher_self_update_possible() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        static POSSIBLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *POSSIBLE.get_or_init(|| {
+            std::process::Command::new("/usr/bin/sw_vers")
+                .arg("-productVersion")
+                .output()
+                .ok()
+                .and_then(|out| String::from_utf8(out.stdout).ok())
+                .and_then(|text| {
+                    text.trim()
+                        .split('.')
+                        .next()
+                        .and_then(|major| major.parse::<u32>().ok())
+                })
+                .is_some_and(|major| major >= 12)
+        })
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        true
+    }
+}
+
 fn launcher_update_from(releases: &[Release], own: &str) -> Option<Release> {
+    if !launcher_self_update_possible() {
+        return None;
+    }
     releases
         .iter()
         .find(|r| r.asset.is_some())
@@ -3552,6 +3582,7 @@ pub fn self_update_allowed() -> bool {
     !cfg!(debug_assertions)
         && std::env::var_os("HORIZON_LAUNCHER_NO_SELF_UPDATE")
             .is_none_or(|v| v.is_empty() || v == "0")
+        && launcher_self_update_possible()
 }
 
 /// The version in `horizon-launcher --version`'s output (`horizon-launcher 0.1.5`).
@@ -4047,7 +4078,12 @@ pub fn place_staged(staged: &Staged) -> Result<(), String> {
 
 /// The website's install page, where a launcher that can't update itself sends the player.
 pub fn download_page(website: &str) -> String {
-    format!("{}/docs/install", website.trim_end_matches('/'))
+    let website = website.trim_end_matches('/');
+    if website.is_empty() {
+        // Unbranded: the launcher's own releases carry the download.
+        return format!("https://github.com/{REPO}/releases/latest");
+    }
+    format!("{website}/docs/install")
 }
 
 /// Whether this copy of the launcher can't put a new one in its place: its folder is read-only (a
@@ -6337,13 +6373,17 @@ pub fn {f}("
     }
 
     #[test]
-    fn links_fall_back_to_the_built_in_ones() {
+    fn the_launcher_is_unbranded_and_links_cannot_bring_ads_back() {
         let defaults = Links::default();
-        assert_eq!(defaults.discord, "https://discord.gg/playhorizon");
-        assert_eq!(defaults.sponsor, "https://github.com/sponsors/ludovic111");
-        assert_eq!(defaults.website, "https://playhorizon.dev");
-        // The file on main says the same thing as the defaults.
+        assert!(defaults.discord.is_empty());
+        assert!(defaults.sponsor.is_empty());
+        assert!(defaults.website.is_empty());
+        assert!(defaults.official_server.is_empty());
+        assert!(defaults.official_server_previous.is_empty());
+        // The file is kept for historic reference and says the same: no links at all.
         assert_eq!(Links::parse(include_str!("../links.json")), defaults);
+        // Whatever the old endpoint answers, the window asks for the built-in set.
+        assert_eq!(links(), defaults);
         // Unreadable or missing, offline included: the defaults.
         assert_eq!(Links::parse(""), defaults);
         assert_eq!(Links::parse("<html>404</html>"), defaults);

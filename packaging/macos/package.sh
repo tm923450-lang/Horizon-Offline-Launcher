@@ -36,6 +36,13 @@ cp "$binary" "$app/Contents/MacOS/horizon-launcher"
 chmod 755 "$app/Contents/MacOS/horizon-launcher"
 cp "$here/../icons/horizon.icns" "$app/Contents/Resources/horizon.icns"
 sed "s/@VERSION@/$version/g" "$here/Info.plist" > "$app/Contents/Info.plist"
+# The Intel build runs on macOS 10.15.7 (Catalina); arm64 cannot target below 11.0. The binary
+# itself carries the same minimum from MACOSX_DEPLOYMENT_TARGET in the build.
+minimum=${MACOS_MIN_VERSION:-}
+[[ -z "$minimum" && "$arch" == x64 ]] && minimum=10.15.0
+if [[ -n "$minimum" ]]; then
+  /usr/libexec/PlistBuddy -c "Set :LSMinimumSystemVersion $minimum" "$app/Contents/Info.plist"
+fi
 printf 'APPL????' > "$app/Contents/PkgInfo"
 plutil -lint "$app/Contents/Info.plist"
 

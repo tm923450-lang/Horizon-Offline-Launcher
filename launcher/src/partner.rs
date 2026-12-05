@@ -12,6 +12,10 @@ use std::sync::{Arc, LazyLock};
 
 pub const URL: &str = "https://my.sculkhosting.com/ref/horizon";
 
+/// This launcher shows no advertising. The banner code stays compiled (its text is translated and
+/// tested), but every call site checks this first, so nothing from here reaches the window.
+pub const ENABLED: bool = false;
+
 /// How long the sidebar's banner stays on screen, counted over every start, before a "Hide" shows
 /// beside its label: long enough to be seen, then the player may put it away for good.
 pub const SEEN_BEFORE_HIDE: u64 = 180;

@@ -1,0 +1,145 @@
+# macOS 10.15.7 (Catalina) compatibility. Builds the launcher and the game for the Intel target on
+# a native Intel runner, checks every Mach-O's minimum OS with vtool, and packages the launcher as
+# Horizon.app. The real 10.15 run is the `catalina-self-hosted` job, which needs a self-hosted Mac
+# with the labels below and a logged-in desktop session (a window cannot open without one).
+name: macos-catalina
+
+on:
+  push:
+    branches: ['freebuff/**', 'macos-catalina']
+  pull_request:
+    paths:
+      - 'launcher/**'
+      - 'crates/**'
+      - 'packaging/**'
+      - 'tools/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/macos-catalina.yml'
+  workflow_dispatch:
+    inputs:
+      run_on_catalina:
+        description: 'Also run the real test on the self-hosted Catalina Mac (labels: self-hosted, macOS, catalina)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  HORIZON_TELEMETRY_URL: "off"
+
+jobs:
+  launcher-tests:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    env:
+      HORIZON_LAUNCHER_NO_SELF_UPDATE: "1"
+    defaults:
+      run:
+        working-directory: launcher
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: launcher
+      - name: Libraries GPUI links to
+        run: bash "$GITHUB_WORKSPACE/tools/ci/apt_install.sh" libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libfontconfig-dev libvulkan-dev libasound2-dev
+      - run: cargo test --release --locked
+
+  launcher-macos-x64:
+    name: launcher, Intel macOS 15 (Catalina target)
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: launcher
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "10.15"
+      HORIZON_LAUNCHER_NO_SELF_UPDATE: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: launcher
+          key: catalina-x64
+      - name: Metal shaders at run time without the Metal toolchain
+        run: |
+          if ! xcrun metal --version > /dev/null 2>&1; then
+            echo "LAUNCHER_FEATURES=gpui_platform/runtime_shaders" >> "$GITHUB_ENV"
+          fi
+      - name: Build (10.15 deployment target)
+        run: cargo build --release --locked ${LAUNCHER_FEATURES:+--features "$LAUNCHER_FEATURES"}
+      - name: Package Horizon.app
+        run: |
+          python3 -m venv ../.dmg-venv
+          ../.dmg-venv/bin/pip install --quiet dmgbuild==1.6.5
+          export PATH="$PWD/../.dmg-venv/bin:$PATH"
+          version="$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)"
+          bash ../packaging/macos/package.sh target/release/horizon-launcher "$version" ../dist x64
+      - name: Catalina minimum OS and architecture
+        run: |
+          bash "$GITHUB_WORKSPACE/tools/check_macos_deployment.sh" ../dist/Horizon.app/Contents/MacOS/horizon-launcher
+          MACOS_REQUIRE_ARCH=x86_64 bash "$GITHUB_WORKSPACE/tools/check_macos_deployment.sh" ../dist/Horizon.app/Contents/MacOS/horizon-launcher
+      - name: The app starts (CLI path)
+        run: ../dist/Horizon.app/Contents/MacOS/horizon-launcher --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: horizon-launcher-catalina-x64
+          path: |
+            dist/horizon-launcher-macos-x64.zip
+            dist/horizon-launcher-macos-x64.dmg
+
+  game-macos-x64:
+    name: game, Intel macOS 15 (Catalina target)
+    runs-on: macos-15-intel
+    timeout-minutes: 180
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "10.15"
+      HORIZON_VERSION: catalina-ci
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: catalina-game-x64
+      - name: Build the client
+        run: |
+          cargo build --release --locked -p horizon-client --bin horizon-client
+          echo "CLIENT=target/release/horizon-client" >> "$GITHUB_ENV"
+      - name: Catalina minimum OS and architecture
+        run: |
+          bash tools/check_macos_deployment.sh "$CLIENT"
+          MACOS_REQUIRE_ARCH=x86_64 bash tools/check_macos_deployment.sh "$CLIENT"
+      - name: Start, sign and check the entry point
+        run: |
+          codesign --force --sign - "$CLIENT"
+          "$CLIENT" --help > /dev/null
+      - uses: actions/upload-artifact@v4
+        with:
+          name: horizon-client-catalina-x64
+          path: target/release/horizon-client
+
+  catalina-self-hosted:
+    name: real test on macOS 10.15.7
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_on_catalina }}
+    runs-on: [self-hosted, macos, catalina]
+    timeout-minutes: 240
+    env:
+      HORIZON_TELEMETRY_URL: "off"
+      HORIZON_LAUNCHER_NO_SELF_UPDATE: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build both
+        run: |
+          (cd launcher && cargo build --release --locked)
+          cargo build --release --locked -p horizon-client --bin horizon-client
+      - name: Run on Catalina
+        run: |
+          tools/macos_catalina_test.sh \
+            launcher/target/release/horizon-launcher \
+            target/release/horizon-client
