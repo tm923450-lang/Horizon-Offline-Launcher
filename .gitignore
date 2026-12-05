@@ -35,3 +35,6 @@
 
 # Release-only compiled original exporter bundle.
 /exporters/
+
+# Built launcher downloads kept in this worktree for the player, not in source.
+artifacts/

@@ -11,11 +11,11 @@ untouched.
   0.1.12's Apple backend targets **10.15.7** itself (its build script passes
   `-mmacosx-version-min=10.15.7`). `launcher/Cargo.toml` pins `=0.1.12` so `cargo update` cannot
   raise the minimum again. The launcher code compiles unchanged against it.
-- **Metal shaders are compiled at run time on macOS.** 0.1.12's build-time Metal step hardcodes
-  `10.15.7` even for arm64 (where that target does not exist) and is fragile with newer Xcode
-  tools. The macOS jobs build with `--features gpui_platform/runtime_shaders`, so the same source
-  builds for Intel Catalina and Apple silicon; Metal compiles the shaders on first launch. The
-  x64 Catalina app is unaffected otherwise.
+- **Metal shaders: precompiled on Intel, at run time on Apple silicon.** 0.1.12's build-time Metal
+  step hardcodes `10.15.7`, which is valid for the Intel Catalina target but does not exist on
+  arm64. Intel builds keep the precompiled library (the first window has nothing to compile);
+  arm64 builds use the `macos-runtime-shaders` Cargo feature and compile the same shaders on first
+  launch. This keeps one source tree buildable for both.
 - **The release build states its minimum OS.** The Intel jobs set
   `MACOSX_DEPLOYMENT_TARGET=10.15`; the game's C dependency (mimalloc) and every Rust crate then
   target Catalina, and `tools/check_macos_deployment.sh` reads the Mach-O `LC_BUILD_VERSION` back
@@ -30,11 +30,12 @@ untouched.
   below 12, so a working Catalina launcher can never replace itself with one that will not open.
   Update a Catalina copy by downloading a newer Catalina build (the same function is why the
   launcher reports no launcher update there).
-- **No brands or ads.** The Discord, sponsor, website and official-server links are empty and no
-  longer fetched from `links.json`; the sponsor cards, the Sculk partner banners and the official
-  server are never drawn. The cosmetics shop and its service requests are off too (the game runs
-  with `HORIZON_COSMETICS=0`), so nothing in the window is for sale. The window keeps its own
-  identity, the Play/Versions/Settings pages and all game functionality.
+- **No promotions or shop.** The Discord, sponsor, website and official-server links are empty
+  and no longer fetched from `links.json`; the sponsor cards, the Sculk partner banners and the
+  official server are never drawn. The cosmetics shop and its service requests are off too (the
+  game runs with `HORIZON_COSMETICS=0`), so nothing in the window is for sale. The window keeps
+  its own identity, the Play/Versions/Settings pages and all game functionality; the Mods browser
+  still opens its community registry pages (see Known limits).
 - **The game already guards newer Metal APIs.** wgpu-hal checks `available!(macos = …)` for every
   Metal 3/Metal 4 feature, and the `MTLResidencySet` code is only reachable from ray tracing, which
   the game never uses. winit 0.30 targets 10.15. No source change was needed for the game; the
@@ -72,6 +73,9 @@ cd ..
 packaging/macos/package.sh launcher/target/x86_64-apple-darwin/release/horizon-launcher 0.0.0 dist x64
 tools/check_macos_deployment.sh dist/Horizon.app/Contents/MacOS/horizon-launcher
 ```
+
+An Apple silicon build uses `cargo build --release --features macos-runtime-shaders` (the
+`launcher.yml` arm64 job does this); the Intel Catalina build uses the precompiled default.
 
 `package.sh` needs `dmgbuild` for the `.dmg` (in a venv: `python3 -m venv .venv && .venv/bin/pip
 install dmgbuild==1.6.5`); the zip it writes is the file the launcher updates itself from.

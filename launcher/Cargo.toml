@@ -119,3 +119,9 @@ syn = "2"
 
 [profile.release]
 strip = true
+
+[features]
+# Apple silicon cannot target the 10.15.7 deployment version gpui-fast 0.1.12's build-time Metal
+# step passes, so those builds compile the same shaders at run time. Intel keeps the precompiled
+# library: its 10.15.7 target is valid and the first window has nothing to compile.
+macos-runtime-shaders = ["gpui_platform/runtime_shaders"]

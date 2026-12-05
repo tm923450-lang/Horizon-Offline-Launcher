@@ -99,11 +99,11 @@ jobs:
       - name: Catalina deployment target (Intel Macs)
         if: matrix.macos_min
         run: echo "MACOSX_DEPLOYMENT_TARGET=${{ matrix.macos_min }}" >> "$GITHUB_ENV"
-      - name: Metal shaders at run time
-        if: runner.os == 'macOS'
-        # gpui-fast 0.1.12's Metal build step hardcodes a 10.15.7 target, which arm64 does not
-        # support. Runtime shaders avoid it for both architectures and keep the 10.15 app target.
-        run: echo "LAUNCHER_FEATURES=gpui_platform/runtime_shaders" >> "$GITHUB_ENV"
+      - name: Metal shaders at run time (arm64)
+        if: runner.os == 'macOS' && matrix.package_arch == 'arm64'
+        # gpui-fast 0.1.12's build-time Metal step hardcodes a 10.15.7 target, which arm64 does
+        # not support. The Intel app keeps the precompiled library (valid 10.15.7 target).
+        run: echo "LAUNCHER_FEATURES=macos-runtime-shaders" >> "$GITHUB_ENV"
       # A tag launcher@1.2.3 is the launcher's version 1.2.3; other builds say Cargo.toml's.
       - name: Version from the tag
         if: startsWith(github.ref, 'refs/tags/launcher@')

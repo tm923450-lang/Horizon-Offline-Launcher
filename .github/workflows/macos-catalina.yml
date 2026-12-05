@@ -65,12 +65,10 @@ jobs:
         with:
           workspaces: launcher
           key: catalina-x64
+      # Intel keeps gpui-fast 0.1.12's precompiled Metal library: its 10.15.7 build target is
+      # valid on x86_64 and the shaders are ready before the first window (proven by this job).
       - name: Build (10.15 deployment target)
-        env:
-          # gpui-fast 0.1.12 compiles Metal shaders with a hardcoded 10.15.7 target; the runtime
-          # path avoids that build-time compiler (and works on both x86_64 and arm64).
-          LAUNCHER_FEATURES: gpui_platform/runtime_shaders
-        run: cargo build --release --locked --features "$LAUNCHER_FEATURES"
+        run: cargo build --release --locked
       - name: Package Horizon.app
         run: |
           python3 -m venv ../.dmg-venv
@@ -84,7 +82,35 @@ jobs:
           MACOS_REQUIRE_ARCH=x86_64 bash "$GITHUB_WORKSPACE/tools/check_macos_deployment.sh" ../dist/Horizon.app/Contents/MacOS/horizon-launcher
       - name: The app starts (CLI path)
         run: ../dist/Horizon.app/Contents/MacOS/horizon-launcher --version
+      - name: A window opens
+        run: |
+          app=../dist/Horizon.app
+          "$app/Contents/MacOS/horizon-launcher" > /tmp/horizon-window.log 2>&1 &
+          pid=$!
+          sleep 12
+          if ! kill -0 "$pid" 2>/dev/null; then
+            echo "The launcher exited before a window could be checked:"
+            cat /tmp/horizon-window.log
+            exit 1
+          fi
+          if grep -qiE 'panic|fatal error|error building metal|failed to (create|open) (a )?window' /tmp/horizon-window.log; then
+            cat /tmp/horizon-window.log
+            kill "$pid" || true
+            exit 1
+          fi
+          swift - <<'SWIFT' || { cat /tmp/horizon-window.log; kill "$pid" || true; exit 1; }
+          import CoreGraphics
+          import Foundation
+          let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+          let owners = Set(windows.compactMap { $0[kCGWindowOwnerName as String] as? String })
+          let found = owners.contains("Horizon") || owners.contains("horizon-launcher")
+          FileHandle.standardOutput.write("window owners: \(owners.sorted())\n".data(using: .utf8)!)
+          exit(found ? 0 : 1)
+          SWIFT
+          kill "$pid" || true
+          wait "$pid" 2>/dev/null || true
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: horizon-launcher-catalina-x64
           path: |
