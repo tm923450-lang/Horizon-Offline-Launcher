@@ -48,11 +48,14 @@ untouched.
   fatal panic on the loading screen. Those kernels only speed up optional paths — one index list per
   frame (flat section draws), animated sprites, GPU entity skinning, GPU culling, displacement in
   shader packs and frame timing — and each compute pipeline is built under a validation/internal
-  error scope, with a CPU, per-section or no-timing path behind it. On those Intel Metal GPUs all
-  compute shaders are switched off before the first pipeline is built (`gfx/compute.rs`), and the
-  first internal compiler error anywhere switches the rest off for the session. Frame Generation
-  (FSR 3.1) is checked once before it is switched on and stays off where its pipelines cannot be
-  built. `HORIZON_NO_COMPUTE=1` forces the same safe path on any Mac; `HORIZON_COMPUTE=1` forces
+  error scope, with a CPU, per-section or no-timing path behind it. On those Intel Metal GPUs on
+  macOS 10.15 (or when the version cannot be read) all of the renderer's own compute paths are
+  switched off before the first pipeline is built (`gfx/compute.rs`), and the first internal
+  compiler error in one of them switches the rest off for the session. A shader pack's own compute
+  programs are caught and skipped, as they always were. Big Sur's compiler fixed this, so Intel
+  Macs on macOS 11 and later keep compute. Frame Generation (FSR 3.1) is checked once before it is
+  switched on and stays off where its pipelines cannot be built. `HORIZON_NO_COMPUTE=1` forces the
+  same safe path on any Mac; `HORIZON_COMPUTE=1` (or `HORIZON_COMPUTE=0` to turn that off) forces
   compute on for A/B checks. The game logs, for example, `compute shaders off on Intel HD Graphics
   4000 (Metal's compiler fails them on this GPU); sprites, entity poses, culling and frame
   generation use the CPU`, and keeps rendering.

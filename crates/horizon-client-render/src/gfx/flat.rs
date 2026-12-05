@@ -540,6 +540,7 @@ impl Flat {
         };
         let internal = pollster::block_on(internal.pop());
         if let Some(e) = internal.or(pollster::block_on(validation.pop())) {
+            super::compute::note(&e);
             log::warn!(
                 "Horizon renderer: flat terrain draws unavailable on this GPU; drawing sections \
                  one by one ({e})"

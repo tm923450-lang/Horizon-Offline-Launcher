@@ -83,16 +83,24 @@ jobs:
             log="$work/$label.log"
             HORIZON_HOME="$work/home-$label" HORIZON_NO_AUDIO=1 "$@" > "$log" 2>&1 &
             pid=$!
-            for _ in $(seq 1 60); do
+            for _ in $(seq 1 90); do
+              grep -q "Horizon renderer: creating the pipelines" "$log" && break
               kill -0 "$pid" 2>/dev/null || break
-              grep -qE "prepared game files are missing|Horizon: first frame" "$log" && { sleep 2; break; }
               sleep 1
             done
+            sleep 1
             kill "$pid" 2>/dev/null || true
             wait "$pid" 2>/dev/null || true
             echo "--- $label ---"
             cat "$log"
-            grep -q "Horizon renderer: creating the pipelines" "$log"
+            if ! grep -q "Horizon renderer: creating the pipelines" "$log"; then
+              echo "::error::$label never reached the pipelines"
+              return 1
+            fi
+            if [ "$label" = compute-off ] && ! grep -q "compute shaders off" "$log"; then
+              echo "::error::HORIZON_NO_COMPUTE did not switch compute off"
+              return 1
+            fi
             if grep -qE "panicked at|fatal runtime error|Abort trap|Segmentation fault" "$log"; then
               echo "::error::$label stopped instead of falling back"
               return 1
@@ -137,10 +145,20 @@ jobs:
             printf '\n# The ephemeral key this Catalina launcher release was signed with.\n'
             cat dist/ephemeral.pub
           } >> crates/horizon-release-sign/release-keys.txt
+          # The client's release build left a multi-gigabyte target/ behind; the Intel runner has no
+          # room for the launcher's too (the two builds together filled its disk).
+          rm -rf target
+          df -h /
           (cd launcher && cargo build --release --locked)
           launcher/target/release/horizon-launcher --version
-          strings launcher/target/release/horizon-launcher | grep -Fq "tm923450-lang/Horizon-Offline-Launcher"
-          strings launcher/target/release/horizon-launcher | grep -Fq "$(cat dist/ephemeral.pub)"
+          if ! strings launcher/target/release/horizon-launcher | grep -Fq "tm923450-lang/Horizon-Offline-Launcher"; then
+            echo "::error::the launcher was not built with HORIZON_LAUNCHER_REPO"
+            exit 1
+          fi
+          if ! strings launcher/target/release/horizon-launcher | grep -Fq "$(cat dist/ephemeral.pub)"; then
+            echo "::error::the launcher does not trust this build's nightlies"
+            exit 1
+          fi
 
       - name: Publish the Nightly
         if: ${{ github.event_name == 'push' || inputs.publish }}
@@ -165,6 +183,8 @@ jobs:
 
       - name: The launcher installs the Nightly on this Mac (signed download, checked)
         if: ${{ github.event_name == 'push' || inputs.publish }}
+        env:
+          HORIZON_GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           export HORIZON_LAUNCHER_HOME="$(mktemp -d)"
@@ -179,7 +199,7 @@ jobs:
           test -x "$HORIZON_LAUNCHER_HOME/versions/$VERSION/horizon-client"
           test -x "$HORIZON_LAUNCHER_HOME/versions/$VERSION/horizon-prepare"
           test -f "$HORIZON_LAUNCHER_HOME/versions/$VERSION/research-lock.json"
-          cmp target/release/horizon-client "$HORIZON_LAUNCHER_HOME/versions/$VERSION/horizon-client"
+          cmp staging/horizon-macos-x64/horizon-client "$HORIZON_LAUNCHER_HOME/versions/$VERSION/horizon-client"
           codesign --verify --strict "$HORIZON_LAUNCHER_HOME/versions/$VERSION/horizon-client"
           "$launcher" versions --installed
 
