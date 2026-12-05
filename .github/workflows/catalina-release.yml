@@ -1,17 +1,15 @@
-# A Catalina-launcher release, built and tested on a real Intel Mac.
+# A Catalina-launcher release, built and tested on real Intel Macs.
 #
-# Builds this branch's Intel client (macOS 10.15 target), puts it into Horizon's own Nightly
-# files, signs the checksums with a key made for this release, and builds the launcher with that
-# key and with this repository as its release source. Then, on the same Intel Mac:
+# Job one builds this branch's Intel client (macOS 10.15 target), starts it with its normal GPU
+# paths and with compute shaders forced off, puts it into Horizon's own Nightly files, and signs
+# the checksums with a key made for this release.
 #
-#   - starts the client (with its normal GPU paths and with compute shaders forced off) to prove
-#     the renderer opens its device and builds its pipelines;
-#   - publishes the `nightly` release and runs the launcher's own signed download, so the install
-#     path players use is exercised, not just the build;
-#   - mounts the .dmg it just made and opens Horizon.app from it.
+# Job two starts on a fresh Intel runner (the two Rust builds do not share a disk), builds the
+# launcher with that key and with this repository as its release source, publishes the `nightly`
+# release, runs the launcher's own signed download (the install path players use), packages
+# Horizon.app in a .dmg, mounts it, opens the app from it, and publishes both as pre-releases.
 #
-# Finally it publishes the DMG as the `catalina-launcher` pre-release. The launcher installs the
-# `nightly` build by itself; there is no game archive to import by hand.
+# The launcher installs the Nightly by itself; there is no game archive to import by hand.
 name: catalina-release
 
 on:
@@ -41,10 +39,14 @@ env:
   HORIZON_LAUNCHER_REPO: tm923450-lang/Horizon-Offline-Launcher
 
 jobs:
-  catalina:
-    name: build and test on Intel macOS
+  nightly:
+    name: Nightly build on Intel macOS
     runs-on: macos-15-intel
-    timeout-minutes: 240
+    timeout-minutes: 180
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      date: ${{ steps.version.outputs.date }}
+      short: ${{ steps.version.outputs.short }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -55,16 +57,19 @@ jobs:
           shared-key: catalina-release
 
       - name: This build's date and version
+        id: version
         run: |
-          echo "DATE=$(date -u +%F)" >> "$GITHUB_ENV"
-          echo "SHORT=${GITHUB_SHA:0:7}" >> "$GITHUB_ENV"
-          echo "VERSION=nightly-$(date -u +%F)-${GITHUB_SHA:0:7}" >> "$GITHUB_ENV"
+          date=$(date -u +%F)
+          short=${GITHUB_SHA:0:7}
+          echo "date=$date" >> "$GITHUB_OUTPUT"
+          echo "short=$short" >> "$GITHUB_OUTPUT"
+          echo "version=nightly-$date-$short" >> "$GITHUB_OUTPUT"
+          echo "VERSION=nightly-$date-$short" >> "$GITHUB_ENV"
 
       - name: Build the client (macOS 10.15, Intel)
         run: |
           set -euo pipefail
-          export HORIZON_VERSION="nightly-$DATE"
-          export HORIZON_NIGHTLY="$DATE $SHORT"
+          export HORIZON_VERSION="$VERSION"
           cargo build --release --locked -p horizon-client --bin horizon-client
           client=target/release/horizon-client
           bash tools/check_macos_deployment.sh "$client"
@@ -140,6 +145,39 @@ jobs:
           cargo run --locked --quiet -p horizon-release-sign -- \
             verify --tag "$VERSION" --key "$pub" --signature SHA256SUMS.v2.sig dist
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nightly-dist
+          path: |
+            dist/horizon-macos-x64.zip
+            dist/SHA256SUMS
+            dist/SHA256SUMS.sig
+            dist/SHA256SUMS.v2.sig
+            dist/ephemeral.pub
+
+  launcher:
+    name: Launcher, DMG and releases
+    needs: nightly
+    runs-on: macos-15-intel
+    timeout-minutes: 180
+    env:
+      DATE: ${{ needs.nightly.outputs.date }}
+      SHORT: ${{ needs.nightly.outputs.short }}
+      VERSION: ${{ needs.nightly.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: launcher
+          key: catalina-x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: nightly-dist
+          path: dist
+
       - name: Build the launcher that trusts that key and this repository
         run: |
           set -euo pipefail
@@ -147,10 +185,6 @@ jobs:
             printf '\n# The ephemeral key this Catalina launcher release was signed with.\n'
             cat dist/ephemeral.pub
           } >> crates/horizon-release-sign/release-keys.txt
-          # The client's release build left a multi-gigabyte target/ behind; the Intel runner has no
-          # room for the launcher's too (the two builds together filled its disk).
-          rm -rf target
-          df -h /
           (cd launcher && cargo build --release --locked)
           launcher/target/release/horizon-launcher --version
           # The install test below proves both: it lists this fork's release and the signed
@@ -195,7 +229,8 @@ jobs:
           test -x "$HORIZON_LAUNCHER_HOME/versions/$VERSION/horizon-client"
           test -x "$HORIZON_LAUNCHER_HOME/versions/$VERSION/horizon-prepare"
           test -f "$HORIZON_LAUNCHER_HOME/versions/$VERSION/research-lock.json"
-          cmp staging/horizon-macos-x64/horizon-client "$HORIZON_LAUNCHER_HOME/versions/$VERSION/horizon-client"
+          unzip -p dist/horizon-macos-x64.zip horizon-macos-x64/horizon-client > "$RUNNER_TEMP/nightly-client"
+          cmp "$RUNNER_TEMP/nightly-client" "$HORIZON_LAUNCHER_HOME/versions/$VERSION/horizon-client"
           codesign --verify --strict "$HORIZON_LAUNCHER_HOME/versions/$VERSION/horizon-client"
           "$launcher" versions --installed
 
