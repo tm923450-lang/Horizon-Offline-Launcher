@@ -46,10 +46,11 @@ untouched.
   (and some other pre-Big Sur Intel GPUs) answers Horizon's compute kernels with `Compiler
   encountered an internal error` while their pipelines are built; wgpu's default error handler made
   the first one a fatal panic on the loading screen. Those kernels only speed up optional paths —
-  one index list per frame (flat section draws), animated sprites, GPU entity skinning and GPU
-  culling — and each is already built under a validation/internal error scope with a CPU or
-  per-section path behind it (flat draws now are too). The game logs, for example, `flat terrain
-  draws unavailable on this GPU; drawing sections one by one` and keeps rendering.
+  one index list per frame (flat section draws), animated sprites, GPU entity skinning, GPU culling
+  and frame timing — and their compute pipelines are built under a validation/internal error scope,
+  with a CPU, per-section or no-timing path behind them (flat draws now are too). The game logs, for
+  example, `flat terrain draws unavailable on this GPU; drawing sections one by one` and keeps
+  rendering.
 
 ## Build
 

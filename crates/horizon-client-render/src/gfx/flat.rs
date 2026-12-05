@@ -381,6 +381,12 @@ impl Flat {
         ) -> wgpu::RenderPipeline,
         solid: impl Fn(&wgpu::PipelineLayout, &str, &str, &str) -> SolidPipeline,
     ) -> Option<Self> {
+        // Flat draws are an optimisation: a driver that cannot build any of
+        // their pipelines (macOS 10.15's Metal compiler on Intel HD 4000 fails
+        // every compute kernel) must not take the frame, or the process, down.
+        // Caught, not raised, as in `animate::pipeline` and `EntitySkin::new`.
+        let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
         let vertex = wgpu::ShaderStages::VERTEX;
         let compute = wgpu::ShaderStages::COMPUTE;
         let draw_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -413,11 +419,6 @@ impl Flat {
                 storage(4, compute, false),
             ],
         });
-        // The pipelines below are an optimisation, so a driver that cannot
-        // compile them must not take the frame (or the process) down: caught,
-        // not raised, as in `animate::pipeline` and `EntitySkin::new`.
-        let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Flatten section draws"),
             source: wgpu::ShaderSource::Wgsl(include_str!("flatten.wgsl").into()),
@@ -440,17 +441,9 @@ impl Flat {
         };
         let flatten = compute_pipeline(&compute_layout, "flatten");
         let flatten_seen = compute_pipeline(&seen_layout, "flatten_seen");
-        let internal = pollster::block_on(internal.pop());
-        if let Some(e) = internal.or(pollster::block_on(validation.pop())) {
-            log::warn!(
-                "Horizon renderer: flat terrain draws unavailable on this GPU; drawing sections \
-                 one by one ({e})"
-            );
-            return None;
-        }
         let storage_usage = wgpu::BufferUsages::STORAGE;
         let back = Some(wgpu::Face::Back);
-        Some(Self {
+        let flat = Self {
             // The solid draws read either layout of the solid quads (`mesher::packed`) from
             // the page; translucent ones keep their vertex buffer.
             solid: solid(
@@ -542,7 +535,16 @@ impl Flat {
             range_align: (u64::from(device.limits().min_storage_buffer_offset_alignment) / 16)
                 .max(1),
             page_instances: false,
-        })
+        };
+        let internal = pollster::block_on(internal.pop());
+        if let Some(e) = internal.or(pollster::block_on(validation.pop())) {
+            log::warn!(
+                "Horizon renderer: flat terrain draws unavailable on this GPU; drawing sections \
+                 one by one ({e})"
+            );
+            return None;
+        }
+        Some(flat)
     }
     /// A section uploaded to `vertices` vertices from `start` of the page keyed `page`:
     /// its id, which its blocks now name (written through `uploads` in `encoder`).
@@ -1278,6 +1280,8 @@ mod tests {
             storage(&sorted[1], none),
             storage(&[0; 4], none),
         ];
+        let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: None,
             source: wgpu::ShaderSource::Wgsl(include_str!("flatten.wgsl").into()),
@@ -1293,6 +1297,11 @@ mod tests {
             })
         };
         let (flatten, flatten_seen) = (pipeline("flatten"), pipeline("flatten_seen"));
+        let internal = pollster::block_on(internal.pop());
+        if let Some(e) = internal.or(pollster::block_on(validation.pop())) {
+            eprintln!("no compute pipelines ({e}): skipped");
+            return;
+        }
         let read_back = |buffer: &wgpu::Buffer, words: u64| -> Vec<u32> {
             let read = device.create_buffer(&wgpu::BufferDescriptor {
                 label: None,

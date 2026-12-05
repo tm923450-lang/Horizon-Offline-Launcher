@@ -101,6 +101,40 @@ impl GpuTimer {
                 state: Arc::new(AtomicU8::new(FREE)),
             })
             .collect();
+        let markers = if device
+            .features()
+            .contains(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS)
+        {
+            None
+        } else {
+            // A driver that cannot compile the marker (macOS 10.15's Metal
+            // compiler on Intel HD 4000 fails every compute kernel) leaves
+            // timing off instead of taking the renderer down.
+            let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+            let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
+            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("Frame timestamp"),
+                source: wgpu::ShaderSource::Wgsl(MARKER.into()),
+            });
+            let start = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("Frame timestamp"),
+                layout: None,
+                module: &module,
+                entry_point: Some("mark"),
+                compilation_options: Default::default(),
+                cache: None,
+            });
+            let internal = pollster::block_on(internal.pop());
+            if let Some(e) = internal.or(pollster::block_on(validation.pop())) {
+                log::warn!("Horizon renderer: GPU frame timing off ({e})");
+                return None;
+            }
+            Some(Markers {
+                module,
+                start,
+                end: None,
+            })
+        };
         Some(Self {
             queries,
             resolve,
@@ -108,27 +142,7 @@ impl GpuTimer {
             current: None,
             next: 0,
             period_ns: queue.get_timestamp_period(),
-            markers: (!device
-                .features()
-                .contains(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS))
-            .then(|| {
-                let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                    label: Some("Frame timestamp"),
-                    source: wgpu::ShaderSource::Wgsl(MARKER.into()),
-                });
-                Markers {
-                    start: device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                        label: Some("Frame timestamp"),
-                        layout: None,
-                        module: &module,
-                        entry_point: Some("mark"),
-                        compilation_options: Default::default(),
-                        cache: None,
-                    }),
-                    module,
-                    end: None,
-                }
-            }),
+            markers,
             resolved: Vec::new(),
         })
     }

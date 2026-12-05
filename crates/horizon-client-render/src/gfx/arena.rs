@@ -1050,7 +1050,7 @@ mod tests {
         let Some(mut flat) =
             flat::Flat::new(&device, &terrain_layout, 4 * GRAIN, 0, pipeline, solid)
         else {
-            eprintln!("no compute shader support: skipped");
+            eprintln!("flat section draws unavailable on this GPU: skipped");
             return;
         };
         let stride = std::mem::size_of::<crate::mesher::TerrainVertex>() as u64;
