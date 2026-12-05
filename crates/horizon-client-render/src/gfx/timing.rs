@@ -336,7 +336,7 @@ mod tests {
             ..Default::default()
         }))
         .unwrap();
-        let mut timer = GpuTimer::new(&device, &queue).unwrap();
+        let mut timer = GpuTimer::new(&device, &queue)?;
         queue.write_buffer(
             &timer.slots[0].buffer,
             0,

@@ -1299,7 +1299,15 @@ mod tests {
         let (flatten, flatten_seen) = (pipeline("flatten"), pipeline("flatten_seen"));
         let internal = pollster::block_on(internal.pop());
         if let Some(e) = internal.or(pollster::block_on(validation.pop())) {
-            eprintln!("no compute pipelines ({e}): skipped");
+            // Only a driver's compiler failure is a skip: a broken shader must
+            // fail this test wherever it runs.
+            let text = e.to_string();
+            if !(text.contains("Compiler encountered an internal error")
+                || text.contains("new_compute_pipeline_state"))
+            {
+                panic!("flatten.wgsl's compute pipelines failed: {e}");
+            }
+            eprintln!("the driver cannot compile compute pipelines ({e}): skipped");
             return;
         }
         let read_back = |buffer: &wgpu::Buffer, words: u64| -> Vec<u32> {

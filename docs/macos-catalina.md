@@ -48,9 +48,10 @@ untouched.
   the first one a fatal panic on the loading screen. Those kernels only speed up optional paths —
   one index list per frame (flat section draws), animated sprites, GPU entity skinning, GPU culling
   and frame timing — and their compute pipelines are built under a validation/internal error scope,
-  with a CPU, per-section or no-timing path behind them (flat draws now are too). The game logs, for
-  example, `flat terrain draws unavailable on this GPU; drawing sections one by one` and keeps
-  rendering.
+  with a CPU, per-section or no-timing path behind them (flat draws now are too). Frame Generation
+  (FSR 3.1) is checked once before it is switched on and stays off where its pipelines cannot be
+  built. The game logs, for example, `flat terrain draws unavailable on this GPU; drawing sections
+  one by one` and keeps rendering.
 
 ## Build
 

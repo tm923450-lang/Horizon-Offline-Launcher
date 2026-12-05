@@ -276,6 +276,36 @@ fn device_to_view(near: f32, far: f32, fov_y: f32, aspect: f32) -> [f32; 4] {
     [-q, q * f_min, aspect / cot_half_fov, 1.0 / cot_half_fov]
 }
 
+/// Whether this module's compute kernel can be built on `device`: some Metal
+/// drivers (macOS 10.15 on Intel HD 4000) fail every compute kernel with an
+/// internal compiler error. Frame Generation checks it before switching on.
+pub(super) fn can_compile(device: &wgpu::Device) -> bool {
+    let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("Frame interpolation"),
+        source: wgpu::ShaderSource::Wgsl(include_str!("interpolation.wgsl").into()),
+    });
+    let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some("interpolate_pass"),
+        layout: None,
+        module: &module,
+        entry_point: Some("interpolate_pass"),
+        compilation_options: Default::default(),
+        cache: None,
+    });
+    let internal = pollster::block_on(internal.pop());
+    let error = internal.or(pollster::block_on(validation.pop()));
+    drop(pipeline);
+    match error {
+        None => true,
+        Some(e) => {
+            log::warn!("Horizon renderer: frame interpolation unavailable ({e})");
+            false
+        }
+    }
+}
+
 impl Interpolation {
     /// For frames of `display` size; the render size may change between dispatches.
     pub fn new(device: &wgpu::Device, display: [u32; 2]) -> Self {

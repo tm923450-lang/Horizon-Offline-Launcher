@@ -1410,6 +1410,9 @@ pub struct Renderer {
     world_post: world_post::Post,
     /// Frame generation (Horizon setting).
     frame_gen: frame_gen::FrameGen,
+    /// Whether frame generation's compute pipelines can run, checked the first
+    /// time it is switched on.
+    frame_gen_usable: Option<bool>,
     /// The entities' texture atlas (`entity_group`'s), for frame generation's motion.
     entity_atlas: wgpu::TextureView,
     /// HDR output (Horizon setting): `Some` while the swapchain is HDR.
@@ -4903,6 +4906,7 @@ impl Renderer {
             layout: crate::chunk::ColumnLayout::VANILLA,
             world_post,
             frame_gen: frame_gen::FrameGen::new(),
+            frame_gen_usable: None,
             entity_atlas: atlas_view.clone(),
             hdr: None,
             hdr_lighting_setting: true,
@@ -6590,8 +6594,26 @@ impl Renderer {
     pub fn set_frame_generation(&mut self, on: bool) {
         if !on {
             self.frame_gen.stop();
+            self.frame_gen.on = false;
+            return;
         }
-        self.frame_gen.on = on;
+        // Its compute pipelines are made on the first generated frame, where a
+        // driver that cannot compile them would abort the renderer; check them
+        // once and leave the setting off instead.
+        let usable = match self.frame_gen_usable {
+            Some(usable) => usable,
+            None => {
+                let usable = frame_gen::can_run(&self.device);
+                self.frame_gen_usable = Some(usable);
+                usable
+            }
+        };
+        if !usable {
+            self.frame_gen.stop();
+            self.frame_gen.on = false;
+            return;
+        }
+        self.frame_gen.on = true;
     }
     /// `upscale`: output pixels per rendered pixel, for TAA to rebuild (1: native).
     pub fn set_world_post(&mut self, scale: f32, antialias: bool, taa: bool, upscale: f32) {

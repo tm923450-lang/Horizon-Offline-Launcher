@@ -100,6 +100,15 @@ pub struct Camera {
     pub fov_y: f32,
 }
 
+/// Whether frame generation's compute pipelines can be built on `device`. A
+/// driver that cannot compile them (macOS 10.15's Metal compiler on Intel HD
+/// 4000 fails every compute kernel) leaves the setting off instead of aborting
+/// the renderer when the first generated frame is made. One representative
+/// kernel per shader module is enough to tell.
+pub(super) fn can_run(device: &wgpu::Device) -> bool {
+    interpolation::can_compile(device) && optical_flow::can_compile(device)
+}
+
 impl FrameGen {
     pub fn new() -> Self {
         Self {
