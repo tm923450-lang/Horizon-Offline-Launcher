@@ -30,7 +30,7 @@ permissions:
 
 concurrency:
   group: catalina-release
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 env:
   HORIZON_TELEMETRY_URL: "off"

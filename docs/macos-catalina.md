@@ -51,8 +51,8 @@ untouched.
   error scope, with a CPU, per-section or no-timing path behind it. On those Intel Metal GPUs on
   macOS 10.15 (or when the version cannot be read) all of the renderer's own compute paths are
   switched off before the first pipeline is built (`gfx/compute.rs`), and the first internal
-  compiler error in one of them switches the rest off for the session. A shader pack's own compute
-  programs are caught and skipped, as they always were. Big Sur's compiler fixed this, so Intel
+  compiler error in any of them (a shader pack's own compute programs included) switches the rest
+  off for the session. Big Sur's compiler fixed this, so Intel
   Macs on macOS 11 and later keep compute. Frame Generation (FSR 3.1) is checked once before it is
   switched on and stays off where its pipelines cannot be built. `HORIZON_NO_COMPUTE=1` forces the
   same safe path on any Mac; `HORIZON_COMPUTE=1` (or `HORIZON_COMPUTE=0` to turn that off) forces

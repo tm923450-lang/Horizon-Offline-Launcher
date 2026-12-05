@@ -1439,6 +1439,7 @@ fn compile(
                     && let Some(job) = jobs.get(next.fetch_add(1, Ordering::Relaxed))
                 {
                     if let Err(e) = checked(device, || job.create(device)) {
+                        super::compute::note_text(&e);
                         let mut refused = refused.lock().unwrap_or_else(|e| e.into_inner());
                         refused.get_or_insert((job.label().to_owned(), e));
                     }
