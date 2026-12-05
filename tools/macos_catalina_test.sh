@@ -56,6 +56,27 @@ for _ in $(seq 1 10); do
 done
 if [[ $ok == 1 ]]; then
   echo "the launcher stayed alive for 10 s"
+  if command -v swift >/dev/null 2>&1; then
+    window_status=0
+    swift - <<'SWIFT' || window_status=$?
+import CoreGraphics
+import Foundation
+let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+let owners = Set(windows.compactMap { $0[kCGWindowOwnerName as String] as? String })
+let found = owners.contains("Horizon") || owners.contains("horizon-launcher")
+FileHandle.standardOutput.write("window owners: \(owners.sorted())\n".data(using: .utf8)!)
+exit(found ? 0 : 1)
+SWIFT
+    if [[ $window_status -ne 0 ]]; then
+      echo "::error::no on-screen Horizon window was found; log follows" >&2
+      cat "$log" >&2
+      kill "$pid" 2>/dev/null || true
+      wait "$pid" 2>/dev/null || true
+      exit 1
+    fi
+  else
+    echo "warning: Swift is not installed; checked only that the process stayed alive"
+  fi
   kill "$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
 else

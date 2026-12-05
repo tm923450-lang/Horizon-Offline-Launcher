@@ -93,7 +93,8 @@ tools/macos_catalina_test.sh \
 ```
 
 It prints `sw_vers`, checks both binaries' minimum OS, runs the launcher CLI, keeps the launcher
-window open for ten seconds and fails if it exits or logs a startup error, then checks the game's
+window open for ten seconds, fails if it exits or logs a startup error, and (when Swift is
+available) uses Core Graphics to require an on-screen Horizon window. It then checks the game's
 `--help`. Set `HORIZON_GAME_RESOURCES` to a prepared resources folder to also run a 1500-frame
 offscreen world. That last step is the strongest proof that Metal rendering works.
 
@@ -106,7 +107,8 @@ System Settings → Privacy & Security → **Open Anyway** (macOS 15+); after th
 
 - `launcher-tests` — the launcher's whole test suite on Linux.
 - `launcher-macos-x64` — a native Intel build on `macos-15-intel` with
-  `MACOSX_DEPLOYMENT_TARGET=10.15`, packaged as `Horizon.app`, `vtool`-checked, and `--version` run.
+  `MACOSX_DEPLOYMENT_TARGET=10.15`, packaged as `Horizon.app`, `vtool`-checked, `--version` run,
+  and then launched: the job fails unless Core Graphics reports an on-screen Horizon window.
 - `game-macos-x64` — the game's release client on `macos-15-intel`, `vtool`-checked, signed ad hoc
   and run through `--help`.
 - `catalina-self-hosted` — the real test, only when dispatched with `run_on_catalina`: it builds
