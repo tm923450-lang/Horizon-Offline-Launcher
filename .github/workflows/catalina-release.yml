@@ -7,8 +7,11 @@
 # Job two starts on a fresh Intel runner (the two Rust builds do not share a disk), builds the
 # launcher with that key and with this repository as its release source, publishes the `nightly`
 # release, runs the launcher's own signed download (the install path players use), packages
-# Horizon.app in a .dmg, mounts it, opens the app from it, and publishes both as full releases,
-# after removing the older ones.
+# Horizon.app in a .dmg, mounts it, opens the app from it, and publishes the launcher as
+# `Rust-Original.<launcher version>`, after removing the older releases.
+#
+# macOS on Intel is the only platform this workflow builds. Do not add Windows, Linux or arm64
+# jobs: the owner asked for the Intel Mac launcher and nothing else.
 #
 # The launcher installs the Nightly by itself; there is no game archive to import by hand.
 name: catalina-release
@@ -200,7 +203,7 @@ jobs:
           gh release list --limit 100 --json tagName --jq '.[].tagName' |
             while read -r tag; do
               case "$tag" in
-                nightly|catalina-launcher) ;;
+                nightly|catalina-launcher|Rust-Original.*) ;;
                 *)
                   echo "Deleting older release $tag"
                   gh release delete "$tag" --cleanup-tag --yes || true
@@ -341,32 +344,44 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag=catalina-launcher
-          notes="The full Horizon release for Intel Macs on macOS 10.15.7 (Catalina), in a .dmg.
-          Open it, drag Horizon to Applications, then right-click Horizon › Open the first time
-          (the build is ad-hoc signed, not notarized).
+          # This release's name: `Rust-Original.<version>` marks the build made here, so it can be
+          # told apart from the other agent's releases on this repository.
+          version="$(grep -m1 '^version = ' launcher/Cargo.toml | cut -d'"' -f2)"
+          tag="Rust-Original.$version"
+          title="Rust-Original.$version — Horizon launcher for macOS Catalina (Intel)"
+          zip_sum="$(shasum -a 256 dist/horizon-launcher-macos-x64.zip | cut -d' ' -f1)"
+          dmg_sum="$(shasum -a 256 dist/horizon-launcher-macos-x64.dmg | cut -d' ' -f1)"
+          notes="**Rust-Original.$version** is this repository's Horizon Offline Launcher for Intel
+          Macs on macOS 10.15.7 (Catalina). This download is the Intel macOS build only, built and
+          tested on an Intel Mac.
 
-          This rebuild fixes the app quitting the moment it was opened from Finder: macOS hands a
+          This build fixes the app quitting the moment it was opened from Finder: macOS hands a
           .app its process serial number as an argument, and the launcher's command-line parser
           ended the process on it, with no window and no message. That argument is dropped before
           the line is parsed now, and a start that cannot open the window writes launcher.log and
           launcher-crash.txt in ~/Library/Application Support/horizon-launcher (with an alert
-          naming the report). Download this build again and replace the copy in Applications.
+          naming the report). Replace any older copy in Applications with this one.
+
+          Open the .dmg, drag Horizon to Applications, then right-click Horizon › Open the first
+          time (the build is ad-hoc signed, not notarized).
 
           Press Install on the Nightly it offers, then Prepare (it uses Minecraft 26.3 from your
           own install, including Prism Launcher's) and Play. This launcher reads its releases from
           this repository's nightly build, which carries the macOS 10.15 Metal compute fix, the
           far-terrain chunk crossfade and partial-column fix, and the world-border and performance
-          fixes, so there is no game archive to import by hand."
+          fixes, so there is no game archive to import by hand.
+
+          Checksums of these files:
+          - \`horizon-launcher-macos-x64.zip\`: \`$zip_sum\`
+          - \`horizon-launcher-macos-x64.dmg\`: \`$dmg_sum\`"
           if gh release view "$tag" > /dev/null 2>&1; then
             gh release upload "$tag" \
               dist/horizon-launcher-macos-x64.dmg dist/horizon-launcher-macos-x64.zip --clobber
-            gh release edit "$tag" --title "Horizon launcher for macOS Catalina (Intel)" \
-              --notes "$notes"
+            gh release edit "$tag" --title "$title" --notes "$notes"
           else
             gh release create "$tag" --latest --target "$GITHUB_SHA" \
-              --title "Horizon launcher for macOS Catalina (Intel)" --notes "$notes" \
-              "dist/horizon-launcher-macos-x64.dmg#The installer: Horizon.app for macOS 10.15 (drag it to Applications)" \
+              --title "$title" --notes "$notes" \
+              "dist/horizon-launcher-macos-x64.dmg#Rust-Original.$version: Horizon.app for macOS 10.15 on Intel (drag it to Applications)" \
               "dist/horizon-launcher-macos-x64.zip#The same Horizon.app, zipped (what the launcher updates itself from)"
           fi
           gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/tags/$tag" \
