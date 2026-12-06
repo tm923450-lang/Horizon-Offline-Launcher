@@ -67,8 +67,13 @@ rm -f "$out/$zip" "$dmg"
 # The app a player installs must be executable, or Finder opens it and it closes again at once.
 # Check the copies, not only the one this script built: a container that drops the mode is the bug.
 checked=$(mktemp -d)
-ditto -x -k "$out/$zip" "$checked"
+if ! ditto -x -k "$out/$zip" "$checked"; then
+  rm -rf "$checked"
+  echo "$out/$zip: could not be unpacked to check Horizon.app" >&2
+  exit 1
+fi
 [[ -x "$checked/Horizon.app/Contents/MacOS/horizon-launcher" ]] || {
+  rm -rf "$checked"
   echo "$out/$zip: Horizon.app/Contents/MacOS/horizon-launcher is not executable" >&2
   exit 1
 }
@@ -90,14 +95,20 @@ JSON
 "${DMGBUILD:-dmgbuild}" -s "$out/dmg.json" Horizon "$dmg"
 rm "$out/dmg.json"
 checked=$(mktemp -d)
-hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$checked" >/dev/null
+if ! hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$checked" >/dev/null; then
+  rmdir "$checked" || true
+  echo "$dmg: could not be mounted to check Horizon.app" >&2
+  exit 1
+fi
 if [[ ! -x "$checked/Horizon.app/Contents/MacOS/horizon-launcher" ]]; then
   hdiutil detach "$checked" -quiet || true
+  rmdir "$checked" || true
   echo "$dmg: Horizon.app/Contents/MacOS/horizon-launcher is not executable" >&2
   exit 1
 fi
-hdiutil detach "$checked" -quiet
-rmdir "$checked"
+# Cleanup must not turn a good image into a failed build.
+hdiutil detach "$checked" -quiet || true
+rmdir "$checked" || true
 if [[ "$identity" != "-" ]]; then
   codesign --force --timestamp ${keychain[@]+"${keychain[@]}"} --sign "$identity" "$dmg"
   codesign --verify --strict --verbose=2 "$dmg"
