@@ -366,12 +366,12 @@ jobs:
           - \`horizon-launcher-macos-x64.zip\`: \`$zip_sum\`
           - \`horizon-launcher-macos-x64.dmg\`: \`$dmg_sum\`"
           if gh release view "$tag" > /dev/null 2>&1; then
-            # A rerun uploads files built from this commit; keep the tag on the same commit.
-            gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$tag" \
-              -f sha="$GITHUB_SHA" -F force=true > /dev/null
             gh release upload "$tag" \
               dist/horizon-launcher-macos-x64.dmg dist/horizon-launcher-macos-x64.zip --clobber
             gh release edit "$tag" --title "$title" --notes "$notes"
+            # Uploaded: only now keep the tag on the commit those files were built from.
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$tag" \
+              -f sha="$GITHUB_SHA" -F force=true > /dev/null
           else
             gh release create "$tag" --latest --target "$GITHUB_SHA" \
               --title "$title" --notes "$notes" \
