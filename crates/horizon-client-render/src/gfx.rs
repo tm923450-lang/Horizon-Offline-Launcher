@@ -8146,6 +8146,14 @@ impl Renderer {
                     .filter_map(|(&key, tile)| tile.visible(key, camera, &view, now)),
             );
             visible_lods.sort_unstable_by_key(|v| (v.distance, v.key));
+            // A column whose sections are still arriving is drawn by its far
+            // tile until all of them are in: drawing the sections already up
+            // as well made the far tile's coarse surface and the near
+            // sections overlap (the duplicate chunks seen while loading).
+            if !self.lods.is_empty() {
+                let complete = self.complete_column();
+                visible.retain(|v| self.detail_columns.get(&(v.key.0, v.key.2)) == Some(&complete));
+            }
         }
         let mut shadow_visible = std::mem::take(&mut self.shadow_visible);
         shadow_visible.clear();

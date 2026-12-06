@@ -759,6 +759,11 @@ impl Game<'_> {
     /// Count the parked levels' empty ticks, and save and close the ones
     /// (other than the Overworld) nobody has been in for a while.
     pub(super) fn close_idle_levels(&mut self) -> Result<()> {
+        // Single-player and a busy server keep no level parked: there is no
+        // idle count to advance and no level to close, so skip the scan.
+        if self.levels.parked.is_empty() {
+            return Ok(());
+        }
         let occupied = self.levels_to_tick();
         // A vehicle waiting there for its rider's arrival in another level.
         let waiting: Vec<Dim> = self

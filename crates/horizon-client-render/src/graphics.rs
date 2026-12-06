@@ -1133,6 +1133,12 @@ pub fn apply_preset(preset: Preset, s: &mut crate::settings::Settings) {
     s.graphics_preset = "custom".into();
     let g = &mut s.horizon;
     g.preset = preset;
+    // The Performance preset is for fill-rate-limited GPUs (Intel HD and
+    // similar): 75% of the frame's pixels is a large, safe win there.
+    g.resolution_scale = match preset {
+        Preset::Performance => 75,
+        _ => 100,
+    };
     g.cave_culling = true;
     g.animated_textures = true;
     g.chunk_updates = 0;

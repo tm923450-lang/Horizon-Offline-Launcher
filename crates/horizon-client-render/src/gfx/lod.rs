@@ -188,7 +188,14 @@ impl Tile {
     ) -> Option<Visible> {
         let fade = match self.dying {
             Some(since) if self.alone => fade_out_code(since, key.level, now),
-            _ => fade_code(self.shown, key.level, now)?,
+            Some(_) => fade_code(self.shown, key.level, now)?,
+            // The new mesh took some of this tile's columns; the stand-in
+            // fades out as the near chunks fade in instead of drawing whole
+            // over them (which showed both patterns for the fade's length).
+            None => match &self.previous {
+                Some((_, Some(since))) => fade_out_code(*since, key.level, now),
+                _ => fade_code(self.shown, key.level, now)?,
+            },
         };
         let origin = DVec3::from(key.origin().map(f64::from)) - camera;
         Some(Visible {

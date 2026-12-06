@@ -7,7 +7,8 @@
 # Job two starts on a fresh Intel runner (the two Rust builds do not share a disk), builds the
 # launcher with that key and with this repository as its release source, publishes the `nightly`
 # release, runs the launcher's own signed download (the install path players use), packages
-# Horizon.app in a .dmg, mounts it, opens the app from it, and publishes both as pre-releases.
+# Horizon.app in a .dmg, mounts it, opens the app from it, and publishes both as full releases,
+# after removing the older ones.
 #
 # The launcher installs the Nightly by itself; there is no game archive to import by hand.
 name: catalina-release
@@ -190,26 +191,47 @@ jobs:
           # The install test below proves both: it lists this fork's release and the signed
           # download verifies against the key appended above.
 
+      - name: Remove older releases
+        if: ${{ github.event_name == 'push' || inputs.publish }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release list --limit 100 --json tagName --jq '.[].tagName' |
+            while read -r tag; do
+              case "$tag" in
+                nightly|catalina-launcher) ;;
+                *)
+                  echo "Deleting older release $tag"
+                  gh release delete "$tag" --cleanup-tag --yes || true
+                  ;;
+              esac
+            done
+
       - name: Publish the Nightly
         if: ${{ github.event_name == 'push' || inputs.publish }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          notes="This fork's game client (commit $SHORT) with the Metal compute fix for macOS 10.15
-          on Intel Macs, in Horizon's own Nightly files. Horizon Offline Launcher installs it by
-          itself; there is nothing to download here by hand."
+          notes="This fork's full game client (commit $SHORT) for macOS 10.15 on Intel Macs, in
+          Horizon's own Nightly files. It carries the Metal compute fix, the far-terrain chunk
+          crossfade fix, the world-border interaction fix, and the performance work in this
+          release. Horizon Offline Launcher installs it by itself; there is nothing to download
+          here by hand."
           if gh release view nightly > /dev/null 2>&1; then
-            gh release edit nightly --title "Nightly $DATE · $SHORT" --prerelease --notes "$notes"
+            gh release edit nightly --title "Nightly $DATE · $SHORT" --notes "$notes"
             gh release upload nightly \
               dist/horizon-macos-x64.zip dist/SHA256SUMS dist/SHA256SUMS.sig dist/SHA256SUMS.v2.sig \
               --clobber
           else
-            gh release create nightly --prerelease --latest=false --target "$GITHUB_SHA" \
+            gh release create nightly --latest=false --target "$GITHUB_SHA" \
               --title "Nightly $DATE · $SHORT" --notes "$notes" \
               "dist/horizon-macos-x64.zip#Game files the launcher installs: macOS on Intel" \
               dist/SHA256SUMS dist/SHA256SUMS.sig dist/SHA256SUMS.v2.sig
           fi
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/tags/nightly" \
+            -F prerelease=false -f make_latest=false > /dev/null
 
       - name: The launcher installs the Nightly on this Mac (signed download, checked)
         if: ${{ github.event_name == 'push' || inputs.publish }}
@@ -281,25 +303,28 @@ jobs:
         run: |
           set -euo pipefail
           tag=catalina-launcher
-          notes="Horizon Offline Launcher for Intel Macs on macOS 10.15.7 (Catalina), in a .dmg.
+          notes="The full Horizon release for Intel Macs on macOS 10.15.7 (Catalina), in a .dmg.
           Open it, drag Horizon to Applications, then right-click Horizon › Open the first time
           (the build is ad-hoc signed, not notarized).
 
           Press Install on the Nightly it offers, then Prepare (it uses Minecraft 26.3 from your
           own install, including Prism Launcher's) and Play. This launcher reads its releases from
-          this repository's nightly build, which carries the macOS 10.15 Metal compute fix, so
-          there is no game archive to import by hand."
+          this repository's nightly build, which carries the macOS 10.15 Metal compute fix, the
+          far-terrain chunk crossfade and partial-column fix, and the world-border and performance
+          fixes, so there is no game archive to import by hand."
           if gh release view "$tag" > /dev/null 2>&1; then
             gh release upload "$tag" \
               dist/horizon-launcher-macos-x64.dmg dist/horizon-launcher-macos-x64.zip --clobber
             gh release edit "$tag" --title "Horizon launcher for macOS Catalina (Intel)" \
-              --prerelease --notes "$notes"
+              --notes "$notes"
           else
-            gh release create "$tag" --prerelease --latest=false --target "$GITHUB_SHA" \
+            gh release create "$tag" --latest --target "$GITHUB_SHA" \
               --title "Horizon launcher for macOS Catalina (Intel)" --notes "$notes" \
               "dist/horizon-launcher-macos-x64.dmg#The installer: Horizon.app for macOS 10.15 (drag it to Applications)" \
               "dist/horizon-launcher-macos-x64.zip#The same Horizon.app, zipped (what the launcher updates itself from)"
           fi
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/tags/$tag" \
+            -F prerelease=false -f make_latest=true > /dev/null
 
       - uses: actions/upload-artifact@v4
         if: always()

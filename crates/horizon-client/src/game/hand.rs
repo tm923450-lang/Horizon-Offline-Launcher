@@ -883,8 +883,11 @@ impl HandWorld for GameHands<'_, '_> {
     fn block_action_restricted(&mut self, pos: [i32; 3]) -> bool {
         self.game.block_action_restricted(pos)
     }
-    fn within_border(&mut self, _: [i32; 3]) -> bool {
-        true
+    fn within_border(&mut self, pos: [i32; 3]) -> bool {
+        self.game
+            .border
+            .geometry()
+            .is_within_bounds(f64::from(pos[0]), f64::from(pos[2]), 0.0)
     }
     fn attack_block(&mut self, pos: [i32; 3]) {
         // RedStoneOreBlock.interact: the dust comes whether or not the ore was lit.
@@ -926,7 +929,12 @@ impl HandWorld for GameHands<'_, '_> {
         self.game.reset_attack_strength();
     }
     fn entity_within_border(&mut self) -> bool {
-        true
+        self.game.player.as_ref().is_none_or(|p| {
+            self.game
+                .border
+                .geometry()
+                .is_within_bounds(p.position.x, p.position.z, 0.0)
+        })
     }
     fn use_on_entity(&mut self, _: Hand) -> Option<UseResult> {
         None

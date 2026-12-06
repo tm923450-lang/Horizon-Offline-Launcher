@@ -150,9 +150,8 @@ impl Opt {
     pub(crate) fn available(self) -> bool {
         !matches!(
             self,
-            // Stored, but there are no blocked players or signed chat yet.
+            // Stored, but there are no blocked players yet.
             Opt::HideMatchedNames
-                | Opt::OnlySecureChat
                 // Saved, but no Horizon system reads them yet: no Realms, no
                 // friends list, no directional audio.
                 | Opt::RealmsNotifications
@@ -5515,6 +5514,7 @@ mod tests {
             Opt::ChunkFade,
             Opt::ImprovedTransparency,
             Opt::ChatDelay,
+            Opt::OnlySecureChat,
             Opt::SaveChatDrafts,
             Opt::MusicToast,
             Opt::CtrlClickEmulatesRightClick,
@@ -5523,7 +5523,6 @@ mod tests {
         }
         for opt in [
             Opt::HideMatchedNames,
-            Opt::OnlySecureChat,
             Opt::RealmsNotifications,
             Opt::InGameNotification,
             Opt::SharePresence,
