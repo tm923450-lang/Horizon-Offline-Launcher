@@ -2,3 +2,6 @@
 # base64 Ed25519 key per line. The launcher and horizon-server build these in and refuse a download no key here
 # signed. The private key exists only as the RELEASE_SIGNING_KEY secret of gerdaroot/Horizon-Offline-Launcher.
 uzGcg2Sc1fAl26IpR2jEnhbmRhXTaiTyO9eWc2cpK1E=
+
+# Key for the 2026-12-06 Catalina Nightly (public key only).
+QPLnxYZTevuLHPS5qL9/jvoecejkqpGRzFp/Y4qJgLk=
