@@ -1137,22 +1137,14 @@ struct MeshJob {
     version: u64,
     finer: Vec<TileKey>,
     covered: Arc<FxHashSet<(i32, i32)>>,
-    /// The covered columns whose near chunks are still fading in. Only their
-    /// tiles keep a previous mesh; a tile remeshed around chunks that were
-    /// already whole would otherwise draw its old whole mesh over them.
-    new_covered: Arc<FxHashSet<(i32, i32)>>,
     bounds: Option<[i32; 4]>,
     canceled: Arc<AtomicBool>,
 }
-/// Whether a tile remeshed around `new_covered` (columns whose near chunks
-/// are still fading in) should keep its old whole mesh behind them.
-fn stand_in_needed(key: TileKey, new_covered: &FxHashSet<(i32, i32)>) -> bool {
-    if new_covered.is_empty() {
-        return false;
-    }
+/// Whether a tile at `key` overlaps one of `columns`, in its own grid.
+fn covered_overlap(key: TileKey, columns: &FxHashSet<(i32, i32)>) -> bool {
     let [ox, _, oz] = key.origin();
     let size = key.size();
-    new_covered.iter().any(|&(cx, cz)| {
+    columns.iter().any(|&(cx, cz)| {
         let x = cx * 16;
         let z = cz * 16;
         x < ox + size && x + 16 > ox && z < oz + size && z + 16 > oz
@@ -1301,6 +1293,9 @@ pub struct Lod {
     mesh_workers: usize,
     /// Tiles whose active replacement mesh has been returned and applied.
     meshed: FxHashSet<TileKey>,
+    /// When each tile's mesh was last applied. A tile whose finer children
+    /// just appeared needs its old whole mesh behind them for the fade.
+    recent_tiles: FxHashMap<TileKey, std::time::Instant>,
     /// Active tiles whose current revision has no mesh yet.
     unmeshed: FxHashSet<TileKey>,
     /// Tiles that left the selection. The renderer may only fade them out
@@ -1426,7 +1421,6 @@ impl Lod {
                                     continue;
                                 }
                                 step_behind(&shared, &mut behind);
-                                let keep_finer = !job.finer.is_empty();
                                 let input = job.snapshot.mesh_input(job.key, job.finer);
                                 let columns = input.columns();
                                 let edges = input.edges();
@@ -1440,8 +1434,6 @@ impl Lod {
                                     &input.finer,
                                 );
                                 mesh.sort_solid();
-                                mesh.keep =
-                                    keep_finer || stand_in_needed(job.key, &job.new_covered);
                                 if job.canceled.load(Ordering::Acquire) {
                                     if tx
                                         .send(Done::MeshCanceled {
@@ -1675,6 +1667,7 @@ impl Lod {
             outstanding_meshes: 0,
             mesh_workers: meshing_threads(cores),
             meshed: FxHashSet::default(),
+            recent_tiles: FxHashMap::default(),
             unmeshed: FxHashSet::default(),
             removed_pending: FxHashSet::default(),
             stale: FxHashSet::default(),
@@ -2670,7 +2663,7 @@ impl Lod {
         &mut self,
         key: TileKey,
         version: u64,
-        mesh: SectionMesh,
+        mut mesh: SectionMesh,
         canceled: bool,
         meshes: &mut Vec<(TileKey, SectionMesh)>,
     ) {
@@ -2685,8 +2678,13 @@ impl Lod {
             return;
         }
         self.shown_version.insert(key, version);
+        mesh.keep = self.stand_in_needed(key);
         meshes.push((key, mesh));
         self.meshed.insert(key);
+        let now = std::time::Instant::now();
+        self.recent_tiles.insert(key, now);
+        self.recent_tiles
+            .retain(|_, at| now.duration_since(*at) < NEW_COVERED_STAND_IN);
         // Only the newest revision settles the tile; an older one fills the
         // frame and stays dirty, so the pending job still runs.
         if newest {
@@ -2892,16 +2890,6 @@ impl Lod {
             split: self.plan.split.clone(),
         });
         let covered = Arc::new(self.covered.clone());
-        let new_covered = Arc::new(
-            if self
-                .new_covered_at
-                .is_some_and(|at| at.elapsed() < NEW_COVERED_STAND_IN)
-            {
-                self.new_covered.clone()
-            } else {
-                FxHashSet::default()
-            },
-        );
         let mut queued = self.shared.mesh_jobs.lock().unwrap();
         let count = keys.len();
         for (key, version) in keys {
@@ -2919,7 +2907,6 @@ impl Lod {
                     version,
                     finer,
                     covered: covered.clone(),
-                    new_covered: new_covered.clone(),
                     bounds: self.covered_bounds,
                     canceled,
                 },
@@ -2928,6 +2915,27 @@ impl Lod {
         drop(queued);
         self.outstanding_meshes += count;
         self.shared.mesh_wake.notify_all();
+    }
+    /// Whether a mesh for `key` must keep the tile's previous whole mesh:
+    /// a near chunk it was clipped around is still fading in, or one of its
+    /// finer children just appeared (or has not appeared yet). Checked when
+    /// the mesh is accepted, not when it was dispatched, so a job queued
+    /// before the chunk or child arrived still stands in correctly.
+    fn stand_in_needed(&self, key: TileKey) -> bool {
+        if self
+            .new_covered_at
+            .is_some_and(|at| at.elapsed() < NEW_COVERED_STAND_IN)
+            && covered_overlap(key, &self.new_covered)
+        {
+            return true;
+        }
+        self.finer_of(key).into_iter().any(|child| {
+            !self.meshed.contains(&child)
+                || self
+                    .recent_tiles
+                    .get(&child)
+                    .is_some_and(|at| at.elapsed() < NEW_COVERED_STAND_IN)
+        })
     }
     fn finer_of(&self, key: TileKey) -> Vec<TileKey> {
         if !self.plan.split.contains(&key) {
@@ -5799,20 +5807,71 @@ mod tests {
     /// Only a column that just became covered has a near chunk fading in and
     /// needs the old whole far mesh behind it. A tile remeshed around columns
     /// that were already whole must not keep that mesh, or it draws over them
-    /// for the fade's length every time the tile changes.
+    /// for the fade's length every time the tile changes. A finer child that
+    /// has not appeared (or just did) needs it too; one shown long ago does
+    /// not.
     #[test]
-    fn only_newly_covered_columns_need_the_old_mesh() {
+    fn only_newly_covered_columns_or_finer_children_need_the_old_mesh() {
+        let mut lod = Lod::scheduler_for_test();
+        let key = TileKey {
+            x: 0,
+            z: 0,
+            level: 1,
+        };
+        lod.plan.nodes.insert(key);
+        lod.active.insert(key);
+        assert!(!lod.stand_in_needed(key), "already covered, no child");
+        lod.new_covered.insert((0, 0));
+        lod.new_covered_at = Some(std::time::Instant::now());
+        assert!(lod.stand_in_needed(key), "a column just became covered");
+        lod.new_covered.clear();
+        lod.new_covered_at = None;
+        assert!(!lod.stand_in_needed(key), "the column is old now");
+        let child = key.children()[0];
+        lod.plan.split.insert(key);
+        lod.plan.nodes.insert(child);
+        lod.active.insert(child);
+        assert!(lod.stand_in_needed(key), "the child has no mesh yet");
+        lod.meshed.insert(child);
+        lod.recent_tiles.insert(child, std::time::Instant::now());
+        assert!(lod.stand_in_needed(key), "the child just appeared");
+        lod.recent_tiles.clear();
+        assert!(
+            !lod.stand_in_needed(key),
+            "a child shown long ago needs no stand-in"
+        );
+    }
+
+    /// A job dispatched before a chunk became resident still gets the
+    /// stand-in when it is accepted after: the decision is made at accept
+    /// time, not from the dispatch snapshot.
+    #[test]
+    fn a_late_column_still_gets_its_stand_in() {
+        let mut lod = Lod::scheduler_for_test();
         let key = TileKey {
             x: 0,
             z: 0,
             level: 0,
         };
-        assert!(!stand_in_needed(key, &FxHashSet::default()));
-        assert!(stand_in_needed(key, &[(0, 0)].into_iter().collect()));
-        assert!(stand_in_needed(
-            key,
-            &[(3, 3), (0, 0)].into_iter().collect()
-        ));
-        assert!(!stand_in_needed(key, &[(1, 0)].into_iter().collect()));
+        lod.active.insert(key);
+        lod.plan.nodes.insert(key);
+        lod.mesh_version.insert(key, 7);
+        lod.new_covered.insert((0, 0));
+        lod.new_covered_at = Some(std::time::Instant::now());
+        let mut meshes = Vec::new();
+        lod.accept_mesh(key, 7, SectionMesh::default(), false, &mut meshes);
+        assert!(meshes[0].1.keep, "the accepted mesh must stand in");
+    }
+
+    #[test]
+    fn tile_overlap_handles_negative_origins() {
+        let key = TileKey {
+            x: -1,
+            z: -1,
+            level: 0,
+        };
+        assert!(covered_overlap(key, &[(-1, -1)].into_iter().collect()));
+        assert!(!covered_overlap(key, &[(0, 0)].into_iter().collect()));
+        assert!(!covered_overlap(key, &FxHashSet::default()));
     }
 }
