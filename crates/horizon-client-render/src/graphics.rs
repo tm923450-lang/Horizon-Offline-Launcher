@@ -1133,8 +1133,9 @@ pub fn apply_preset(preset: Preset, s: &mut crate::settings::Settings) {
     s.graphics_preset = "custom".into();
     let g = &mut s.horizon;
     g.preset = preset;
-    // The Performance preset is for fill-rate-limited GPUs (Intel HD and
-    // similar): 75% of the frame's pixels is a large, safe win there.
+    // The Performance preset targets fill-rate-limited GPUs (Intel HD and
+    // similar): 75% of the frame's pixels cuts the fragment workload by
+    // nearly half, while a 4:3-ish scale keeps text legible.
     g.resolution_scale = match preset {
         Preset::Performance => 75,
         _ => 100,

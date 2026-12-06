@@ -28,6 +28,9 @@ pub const OBSERVE_AHEAD: usize = 8;
 /// How long a tile whose sample waited for data (`Lod::finish_waited`) waits
 /// before it is sampled again without word of it.
 const WAIT_RETRY: std::time::Duration = std::time::Duration::from_secs(10);
+/// How long a newly covered column still needs its far tile's previous mesh
+/// to stand in whole while the near chunk fades in.
+const NEW_COVERED_STAND_IN: std::time::Duration = std::time::Duration::from_millis(600);
 const SAMPLE_JOBS: usize = 4;
 /// Sample jobs queued per sampling thread once the near terrain is in.
 /// Results are taken and jobs started once a frame: with four in flight, a
@@ -1134,8 +1137,26 @@ struct MeshJob {
     version: u64,
     finer: Vec<TileKey>,
     covered: Arc<FxHashSet<(i32, i32)>>,
+    /// The covered columns whose near chunks are still fading in. Only their
+    /// tiles keep a previous mesh; a tile remeshed around chunks that were
+    /// already whole would otherwise draw its old whole mesh over them.
+    new_covered: Arc<FxHashSet<(i32, i32)>>,
     bounds: Option<[i32; 4]>,
     canceled: Arc<AtomicBool>,
+}
+/// Whether a tile remeshed around `new_covered` (columns whose near chunks
+/// are still fading in) should keep its old whole mesh behind them.
+fn stand_in_needed(key: TileKey, new_covered: &FxHashSet<(i32, i32)>) -> bool {
+    if new_covered.is_empty() {
+        return false;
+    }
+    let [ox, _, oz] = key.origin();
+    let size = key.size();
+    new_covered.iter().any(|&(cx, cz)| {
+        let x = cx * 16;
+        let z = cz * 16;
+        x < ox + size && x + 16 > ox && z < oz + size && z + 16 > oz
+    })
 }
 struct MeshQueued {
     /// Lower is more urgent: near tiles first.
@@ -1290,6 +1311,10 @@ pub struct Lod {
     /// The columns left out: `full` and `retiring`.
     covered: FxHashSet<(i32, i32)>,
     covered_bounds: Option<[i32; 4]>,
+    /// Covered columns that just joined `covered`: their near chunks are
+    /// still fading in, so a tile clipped around them needs its old mesh.
+    new_covered: FxHashSet<(i32, i32)>,
+    new_covered_at: Option<std::time::Instant>,
     /// The full-detail columns `update` was last given.
     full: FxHashSet<(i32, i32)>,
     /// Columns that left the full-detail area, still left out (their
@@ -1415,14 +1440,8 @@ impl Lod {
                                     &input.finer,
                                 );
                                 mesh.sort_solid();
-                                let [ox, _, oz] = job.key.origin();
-                                let size = job.key.size();
-                                mesh.keep = keep_finer
-                                    || job.covered.iter().any(|&(cx, cz)| {
-                                        let x = cx * 16;
-                                        let z = cz * 16;
-                                        x < ox + size && x + 16 > ox && z < oz + size && z + 16 > oz
-                                    });
+                                mesh.keep =
+                                    keep_finer || stand_in_needed(job.key, &job.new_covered);
                                 if job.canceled.load(Ordering::Acquire) {
                                     if tx
                                         .send(Done::MeshCanceled {
@@ -1663,6 +1682,8 @@ impl Lod {
             removed: Vec::new(),
             covered: FxHashSet::default(),
             covered_bounds: None,
+            new_covered: FxHashSet::default(),
+            new_covered_at: None,
             full: FxHashSet::default(),
             retiring: FxHashSet::default(),
             cutout: None,
@@ -2720,6 +2741,17 @@ impl Lod {
             .copied()
             .collect();
         self.covered = covered;
+        if !added.is_empty() {
+            let now = std::time::Instant::now();
+            if self
+                .new_covered_at
+                .is_none_or(|at| now.duration_since(at) >= NEW_COVERED_STAND_IN)
+            {
+                self.new_covered.clear();
+            }
+            self.new_covered.extend(added.iter().copied());
+            self.new_covered_at = Some(now);
+        }
         self.covered_bounds = self.covered.iter().fold(None, |bounds, &(x, z)| {
             Some(match bounds {
                 None => [x * 16, z * 16, (x + 1) * 16, (z + 1) * 16],
@@ -2860,6 +2892,16 @@ impl Lod {
             split: self.plan.split.clone(),
         });
         let covered = Arc::new(self.covered.clone());
+        let new_covered = Arc::new(
+            if self
+                .new_covered_at
+                .is_some_and(|at| at.elapsed() < NEW_COVERED_STAND_IN)
+            {
+                self.new_covered.clone()
+            } else {
+                FxHashSet::default()
+            },
+        );
         let mut queued = self.shared.mesh_jobs.lock().unwrap();
         let count = keys.len();
         for (key, version) in keys {
@@ -2877,6 +2919,7 @@ impl Lod {
                     version,
                     finer,
                     covered: covered.clone(),
+                    new_covered: new_covered.clone(),
                     bounds: self.covered_bounds,
                     canceled,
                 },
@@ -5751,5 +5794,25 @@ mod tests {
         lod.finish_observed((1, 1), ReducedColumns::new(columns));
         assert!(lod.stale.contains(&key));
         assert_eq!(queued(&mut lod), [key]);
+    }
+
+    /// Only a column that just became covered has a near chunk fading in and
+    /// needs the old whole far mesh behind it. A tile remeshed around columns
+    /// that were already whole must not keep that mesh, or it draws over them
+    /// for the fade's length every time the tile changes.
+    #[test]
+    fn only_newly_covered_columns_need_the_old_mesh() {
+        let key = TileKey {
+            x: 0,
+            z: 0,
+            level: 0,
+        };
+        assert!(!stand_in_needed(key, &FxHashSet::default()));
+        assert!(stand_in_needed(key, &[(0, 0)].into_iter().collect()));
+        assert!(stand_in_needed(
+            key,
+            &[(3, 3), (0, 0)].into_iter().collect()
+        ));
+        assert!(!stand_in_needed(key, &[(1, 0)].into_iter().collect()));
     }
 }

@@ -368,8 +368,8 @@ pub struct SectionMesh {
     pub sprite_layers: Vec<u16>,
     /// Axis-aligned bounding box [min, max] of actual terrain mesh vertices in section-local space [0, 16].
     pub bounds: Option<[glam::Vec3; 2]>,
-    /// A far mesh was clipped around finer tiles or resident chunks. Keep
-    /// the previous GPU mesh while its replacements fade in.
+    /// A far mesh was clipped around finer tiles or chunks that just became
+    /// resident. Keep the previous GPU mesh while they fade in.
     pub keep: bool,
 }
 impl Default for SectionMesh {

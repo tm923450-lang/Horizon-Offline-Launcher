@@ -189,11 +189,11 @@ impl Tile {
         let fade = match self.dying {
             Some(since) if self.alone => fade_out_code(since, key.level, now),
             Some(_) => fade_code(self.shown, key.level, now)?,
-            // The new mesh took some of this tile's columns; the stand-in
-            // fades out as the near chunks fade in instead of drawing whole
-            // over them (which showed both patterns for the fade's length).
+            // The new mesh took some of this tile's columns while their
+            // near chunks are still fading in: the old mesh stays whole
+            // behind them. Fading both patterns at once left holes.
             None => match &self.previous {
-                Some((_, Some(since))) => fade_out_code(*since, key.level, now),
+                Some((_, Some(_))) => 0,
                 _ => fade_code(self.shown, key.level, now)?,
             },
         };
@@ -574,7 +574,7 @@ mod tests {
     }
 
     #[test]
-    fn a_replaced_tile_fades_out_instead_of_drawing_whole() {
+    fn a_replaced_tile_stands_in_whole_while_its_replacement_fades() {
         let now = Instant::now();
         let section = || SectionGpu {
             page: 0,
@@ -620,11 +620,11 @@ mod tests {
         let visible = tile
             .visible(key, DVec3::ZERO, &frustum, now)
             .expect("the replaced tile is in view");
-        assert!(
-            visible.fade >= 65,
-            "the stand-in must fade out, not draw whole (fade {})",
-            visible.fade
+        assert_eq!(
+            visible.fade, 0,
+            "the stand-in must stay whole while the near chunk fades in"
         );
+        assert!(visible.old, "the stand-in must be drawn as the old mesh");
     }
 
     #[test]
