@@ -273,9 +273,12 @@ jobs:
           hdiutil attach dist/horizon-launcher-macos-x64.dmg -nobrowse -readonly -mountpoint "$mount"
           trap 'hdiutil detach "$mount" -quiet || true' EXIT
           test -d "$mount/Horizon.app"
+          test -x "$mount/Horizon.app/Contents/MacOS/horizon-launcher"
           "$mount/Horizon.app/Contents/MacOS/horizon-launcher" --version
+          # Started the way Finder starts it: macOS hands a .app its process serial number as an
+          # argument, and a parser that refuses it closes the window before it can open.
           HORIZON_LAUNCHER_HOME="$(mktemp -d)" "$mount/Horizon.app/Contents/MacOS/horizon-launcher" \
-            > /tmp/horizon-window.log 2>&1 &
+            -psn_0_1234567 > /tmp/horizon-window.log 2>&1 &
           pid=$!
           sleep 12
           if ! kill -0 "$pid" 2>/dev/null; then
@@ -306,6 +309,13 @@ jobs:
           notes="The full Horizon release for Intel Macs on macOS 10.15.7 (Catalina), in a .dmg.
           Open it, drag Horizon to Applications, then right-click Horizon › Open the first time
           (the build is ad-hoc signed, not notarized).
+
+          This rebuild fixes the app quitting the moment it was opened from Finder: macOS hands a
+          .app its process serial number as an argument, and the launcher's command-line parser
+          ended the process on it, with no window and no message. That argument is dropped before
+          the line is parsed now, and a start that cannot open the window writes launcher.log and
+          launcher-crash.txt in ~/Library/Application Support/horizon-launcher (with an alert
+          naming the report). Download this build again and replace the copy in Applications.
 
           Press Install on the Nightly it offers, then Prepare (it uses Minecraft 26.3 from your
           own install, including Prism Launcher's) and Play. This launcher reads its releases from
