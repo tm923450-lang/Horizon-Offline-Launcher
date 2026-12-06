@@ -29,25 +29,9 @@ permissions:
 env:
   HORIZON_TELEMETRY_URL: "off"
 
+# macOS on Intel only: the launcher tests that used to run on Linux were removed, so a push does
+# not build any other platform (owner's request).
 jobs:
-  launcher-tests:
-    runs-on: ubuntu-22.04
-    timeout-minutes: 60
-    env:
-      HORIZON_LAUNCHER_NO_SELF_UPDATE: "1"
-    defaults:
-      run:
-        working-directory: launcher
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: launcher
-      - name: Libraries GPUI links to
-        run: bash "$GITHUB_WORKSPACE/tools/ci/apt_install.sh" libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libfontconfig-dev libvulkan-dev libasound2-dev
-      - run: cargo test --release --locked
-
   launcher-macos-x64:
     name: launcher, Intel macOS 15 (Catalina target)
     runs-on: macos-15-intel

@@ -381,10 +381,20 @@ jobs:
           gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/tags/$tag" \
             -F prerelease=false -f make_latest=true > /dev/null
           # The old 1.4.4 DMG (tag catalina-launcher) does not open; point its page at this one.
+          old_notes="This release is superseded by Rust-Original.$version, which opens on macOS 10.15.
+
+          These 1.4.4 files do not open: macOS handed the app its process serial number as an
+          argument and this build's command-line parser quit on it. Download the fixed build from
+          the Rust-Original.$version release instead."
           if gh release view catalina-launcher > /dev/null 2>&1; then
             gh release edit catalina-launcher \
               --title "Superseded by Rust-Original.$version — Horizon launcher for macOS Catalina (Intel)" \
-              || echo "could not retitle the old release"
+              --notes "$old_notes" || echo "could not retitle the old release"
+            for id in $(gh api "repos/$GITHUB_REPOSITORY/releases/tags/catalina-launcher" --jq '.assets[].id'); do
+              gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/assets/$id" \
+                -f label="Old 1.4.4: does not open — use Rust-Original.$version" > /dev/null \
+                || echo "could not relabel asset $id"
+            done
           fi
 
       - uses: actions/upload-artifact@v4
