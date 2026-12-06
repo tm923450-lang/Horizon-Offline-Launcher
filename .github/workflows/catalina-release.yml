@@ -271,32 +271,64 @@ jobs:
           hdiutil verify dist/horizon-launcher-macos-x64.dmg
           mount="$(mktemp -d)"
           hdiutil attach dist/horizon-launcher-macos-x64.dmg -nobrowse -readonly -mountpoint "$mount"
-          trap 'hdiutil detach "$mount" -quiet || true' EXIT
           test -d "$mount/Horizon.app"
           test -x "$mount/Horizon.app/Contents/MacOS/horizon-launcher"
           "$mount/Horizon.app/Contents/MacOS/horizon-launcher" --version
-          # Started the way Finder starts it: macOS hands a .app its process serial number as an
-          # argument, and a parser that refuses it closes the window before it can open.
-          HORIZON_LAUNCHER_HOME="$(mktemp -d)" "$mount/Horizon.app/Contents/MacOS/horizon-launcher" \
-            -psn_0_1234567 > /tmp/horizon-window.log 2>&1 &
+          # Started the way Finder starts it: LaunchServices hands a .app its process serial number
+          # as an argument (this binary links Carbon, which makes it happen on every launch, not
+          # only the first), and a parser that refuses it ends the process before the window.
+          home="$(mktemp -d)/home"
+          log="$home.log"
+          HORIZON_LAUNCHER_HOME="$home" "$mount/Horizon.app/Contents/MacOS/horizon-launcher" \
+            -psn_0_1234567 > "$log" 2>&1 &
           pid=$!
-          sleep 12
-          if ! kill -0 "$pid" 2>/dev/null; then
-            echo "Horizon.app exited before a window could be checked:"; cat /tmp/horizon-window.log; exit 1
-          fi
-          if grep -qiE 'panic|fatal error|error building metal|failed to (create|open) (a )?window' /tmp/horizon-window.log; then
-            cat /tmp/horizon-window.log; kill "$pid" || true; exit 1
-          fi
-          swift - <<'SWIFT' || { cat /tmp/horizon-window.log; kill "$pid" || true; exit 1; }
+          stop() {
+            kill "$pid" 2>/dev/null || true
+            wait "$pid" 2>/dev/null || true
+            hdiutil detach "$mount" -quiet || true
+          }
+          trap stop EXIT
+          failed() {
+            echo "::error::Horizon.app opened no window: $1"
+            echo "--- the app's own output ---"
+            cat "$log" 2>/dev/null || true
+            echo "--- launcher.log ---"
+            cat "$home/launcher.log" 2>/dev/null || echo "(none in $home)"
+            echo "--- ~/Library/Application Support/horizon-launcher/launcher.log ---"
+            cat "$HOME/Library/Application Support/horizon-launcher/launcher.log" 2>/dev/null || echo "(none)"
+            exit 1
+          }
+          # The window a click on the icon must produce. A cold runner can take a while to draw it,
+          # so wait for it instead of sampling once; a failure prints every log there is.
+          swift - "$pid" <<'SWIFT' || failed "it opened no window in 60 s"
           import CoreGraphics
+          import Darwin
           import Foundation
-          let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
-          let owners = Set(windows.compactMap { $0[kCGWindowOwnerName as String] as? String })
-          let found = owners.contains("Horizon") || owners.contains("horizon-launcher")
-          FileHandle.standardOutput.write("window owners: \(owners.sorted())\n".data(using: .utf8)!)
-          exit(found ? 0 : 1)
+          let pid = Int32(CommandLine.arguments[1]) ?? 0
+          let deadline = Date().addingTimeInterval(60)
+          while Date() < deadline {
+              if kill(pid, 0) != 0 {
+                  print("pid \(pid) exited before it showed a window")
+                  exit(1)
+              }
+              let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+              if let window = windows.first(where: { ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid }) {
+                  let owner = window[kCGWindowOwnerName as String] as? String ?? "?"
+                  print("window of \(owner) (pid \(pid)) is on screen")
+                  exit(0)
+              }
+              Thread.sleep(forTimeInterval: 1)
+          }
+          print("pid \(pid) put no window on screen in 60 s")
+          exit(1)
           SWIFT
-          kill "$pid" || true
+          if ! kill -0 "$pid" 2>/dev/null; then
+            failed "it exited again after showing a window"
+          fi
+          if grep -qiE 'panic|fatal error|error building metal|failed to (create|open) (a )?window' "$log"; then
+            failed "its output reports an error"
+          fi
+          kill "$pid" 2>/dev/null || true
           wait "$pid" 2>/dev/null || true
 
       - name: Publish the launcher DMG

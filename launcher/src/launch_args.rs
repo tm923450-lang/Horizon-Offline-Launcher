@@ -68,14 +68,12 @@ pub fn without_launch_services(args: impl IntoIterator<Item = OsString>) -> Vec<
         .collect()
 }
 
-/// This process's arguments, `argv[0]` included (what the CLI parser wants).
-pub fn current() -> Vec<OsString> {
-    without_launch_services(std::env::args_os())
-}
-
 /// The arguments after `argv[0]`: what a launcher this program starts again is given.
 pub fn restarted() -> Vec<OsString> {
-    current().into_iter().skip(1).collect()
+    without_launch_services(std::env::args_os())
+        .into_iter()
+        .skip(1)
+        .collect()
 }
 
 /// Whether this program runs from inside a `.app` bundle, where the launcher was double-clicked
