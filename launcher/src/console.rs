@@ -1,4 +1,7 @@
 //! A desktop launch has no console; CLI commands can use the invoking terminal or pipes.
+//!
+//! This is also where macOS' own addition to the launch line is dropped: Finder hands a `.app` its
+//! process serial number as an argument, and the CLI parser would take it for a bad command.
 #[cfg(windows)]
 pub fn attach_for_cli() -> std::io::Result<()> {
     use std::ffi::c_void;
@@ -44,5 +47,6 @@ pub fn attach_for_cli() -> std::io::Result<()> {
 
 #[cfg(not(windows))]
 pub fn attach_for_cli() -> std::io::Result<()> {
+    horizon_launcher::launch_args::drop_launch_services_arguments();
     Ok(())
 }

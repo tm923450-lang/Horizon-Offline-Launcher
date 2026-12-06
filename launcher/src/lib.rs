@@ -24,6 +24,7 @@ pub mod instances_mrpack;
 pub mod java;
 pub mod java_launch;
 pub mod launch;
+pub mod launch_args;
 pub mod loaders;
 #[cfg(target_os = "macos")]
 mod mac_update;

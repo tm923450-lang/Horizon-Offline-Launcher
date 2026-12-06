@@ -1,22 +1,72 @@
-//! What the launcher leaves behind when it panics. On Windows it has no console, so a crash at
-//! start used to look like "it doesn't open": now the panic and its backtrace go to
-//! `launcher-crash.txt` in the launcher's data folder, and when the main thread panics Windows
-//! shows where that file is.
+//! What the launcher leaves behind when it starts and when it panics. A window launch has no
+//! console anywhere, so a crash at start used to look like "it doesn't open": every start now
+//! appends a line to `launcher.log` in the launcher's data folder, a panic and its backtrace go to
+//! `launcher-crash.txt` beside it, and when the main thread panics Windows and macOS say where
+//! that file is.
 use horizon_launcher::backend;
 use std::path::PathBuf;
 
 pub const FILE: &str = "launcher-crash.txt";
 
+/// What each start writes, so a launch that never reaches a window leaves a trace Finder's
+/// discarded output does not.
+pub const LOG: &str = "launcher.log";
+
+const LOG_LIMIT: u64 = 64 * 1024;
+
 pub fn path() -> PathBuf {
     backend::data_dir().join(FILE)
 }
 
+/// Appends one line to [`LOG`] in the launcher's data folder, keeping the file small: it is read
+/// by hand, not rotated.
+pub fn note(line: &str) {
+    let file = backend::data_dir().join(LOG);
+    if let Some(parent) = file.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if std::fs::metadata(&file).is_ok_and(|m| m.len() > LOG_LIMIT) {
+        let _ = std::fs::remove_file(&file);
+    }
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&file)
+    {
+        use std::io::Write;
+        let _ = writeln!(
+            file,
+            "{} {line}",
+            chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
+        );
+    }
+}
+
+/// The line every start leaves in [`LOG`]: the version, the system, and — for a window launch,
+/// whose output Finder throws away — the arguments it was started with.
+fn start_line() -> String {
+    let args = horizon_launcher::launch_args::restarted();
+    let what = if horizon_launcher::launch_args::from_a_bundle() {
+        format!("arguments {args:?}")
+    } else {
+        format!("{} argument(s)", args.len())
+    };
+    format!(
+        "starting {} on {} {} with {what}",
+        backend::VERSION,
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    )
+}
+
 /// Writes every panic to [`path`] (the newest one replaces the last), then lets the previous hook
-/// print it as before.
+/// print it as before. Also records the start itself, before anything can end it.
 pub fn install() {
+    note(&start_line());
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let panic = info.to_string();
+        note(&format!("panic: {panic}"));
         let report = report(&panic);
         let file = path();
         let written = file
@@ -90,7 +140,44 @@ fn tell(file: &std::path::Path, hint: Option<&str>) {
     unsafe { MessageBoxW(0, text.as_ptr(), caption.as_ptr(), 0x10) };
 }
 
-#[cfg(not(target_os = "windows"))]
+/// macOS: an alert naming the report, because a window that could not be made leaves nothing on
+/// screen. `osascript` shows it in the player's own session and needs no permission for this.
+#[cfg(target_os = "macos")]
+fn tell(file: &std::path::Path, hint: Option<&str>) {
+    let hint = hint.map(|h| format!("{h}\n\n")).unwrap_or_default();
+    let message = format!(
+        "{hint}The report is in:\n{}\n\nPlease attach it to an issue on \
+         github.com/gerdaroot/Horizon-Offline-Launcher.",
+        file.display()
+    );
+    let script = format!(
+        "display alert \"Horizon Offline Launcher crashed\" message {} as critical",
+        applescript_string(&message)
+    );
+    let _ = std::process::Command::new("/usr/bin/osascript")
+        .arg("-e")
+        .arg(script)
+        .status();
+}
+
+/// `text` as an AppleScript string literal: quotes, backslashes and line breaks escaped.
+#[cfg(target_os = "macos")]
+fn applescript_string(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            _ => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 fn tell(_file: &std::path::Path, _hint: Option<&str>) {}
 
 #[cfg(test)]
