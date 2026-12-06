@@ -64,6 +64,15 @@ notarize=$([[ "$identity" != "-" && -n "${MACOS_NOTARY_PROFILE:-}" ]] && echo ye
 rm -f "$out/$zip" "$dmg"
 # No resource forks or extended attributes: they would land as ._ files inside the bundle.
 (cd "$out" && ditto -c -k --norsrc --noextattr --noqtn --keepParent Horizon.app "$zip")
+# The app a player installs must be executable, or Finder opens it and it closes again at once.
+# Check the copies, not only the one this script built: a container that drops the mode is the bug.
+checked=$(mktemp -d)
+ditto -x -k "$out/$zip" "$checked"
+[[ -x "$checked/Horizon.app/Contents/MacOS/horizon-launcher" ]] || {
+  echo "$out/$zip: Horizon.app/Contents/MacOS/horizon-launcher is not executable" >&2
+  exit 1
+}
+rm -rf "$checked"
 
 cat > "$out/dmg.json" <<JSON
 {
@@ -80,6 +89,15 @@ cat > "$out/dmg.json" <<JSON
 JSON
 "${DMGBUILD:-dmgbuild}" -s "$out/dmg.json" Horizon "$dmg"
 rm "$out/dmg.json"
+checked=$(mktemp -d)
+hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$checked" >/dev/null
+if [[ ! -x "$checked/Horizon.app/Contents/MacOS/horizon-launcher" ]]; then
+  hdiutil detach "$checked" -quiet || true
+  echo "$dmg: Horizon.app/Contents/MacOS/horizon-launcher is not executable" >&2
+  exit 1
+fi
+hdiutil detach "$checked" -quiet
+rmdir "$checked"
 if [[ "$identity" != "-" ]]; then
   codesign --force --timestamp ${keychain[@]+"${keychain[@]}"} --sign "$identity" "$dmg"
   codesign --verify --strict --verbose=2 "$dmg"
