@@ -278,6 +278,7 @@ jobs:
           # as an argument (this binary links Carbon, which makes it happen on every launch, not
           # only the first), and a parser that refuses it ends the process before the window.
           home="$(mktemp -d)/home"
+          mkdir -p "$home"
           log="$home.log"
           HORIZON_LAUNCHER_HOME="$home" "$mount/Horizon.app/Contents/MacOS/horizon-launcher" \
             -psn_0_1234567 > "$log" 2>&1 &
@@ -300,11 +301,14 @@ jobs:
           }
           # The window a click on the icon must produce. A cold runner can take a while to draw it,
           # so wait for it instead of sampling once; a failure prints every log there is.
-          swift - "$pid" <<'SWIFT' || failed "it opened no window in 60 s"
+          HORIZON_WINDOW_PID="$pid" swift - <<'SWIFT' || failed "it opened no window in 60 s"
           import CoreGraphics
           import Darwin
           import Foundation
-          let pid = Int32(CommandLine.arguments[1]) ?? 0
+          guard let pid = Int32(ProcessInfo.processInfo.environment["HORIZON_WINDOW_PID"] ?? "") else {
+              print("HORIZON_WINDOW_PID is not set")
+              exit(2)
+          }
           let deadline = Date().addingTimeInterval(60)
           while Date() < deadline {
               if kill(pid, 0) != 0 {
