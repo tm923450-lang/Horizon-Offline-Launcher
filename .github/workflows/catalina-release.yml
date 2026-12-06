@@ -8,7 +8,7 @@
 # launcher with that key and with this repository as its release source, publishes the `nightly`
 # release, runs the launcher's own signed download (the install path players use), packages
 # Horizon.app in a .dmg, mounts it, opens the app from it, and publishes the launcher as
-# `Rust-Original.<launcher version>`, after removing the older releases.
+# `Rust-Original.<launcher version>`.
 #
 # macOS on Intel is the only platform this workflow builds. Do not add Windows, Linux or arm64
 # jobs: the owner asked for the Intel Mac launcher and nothing else.
@@ -194,23 +194,6 @@ jobs:
           # The install test below proves both: it lists this fork's release and the signed
           # download verifies against the key appended above.
 
-      - name: Remove older releases
-        if: ${{ github.event_name == 'push' || inputs.publish }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh release list --limit 100 --json tagName --jq '.[].tagName' |
-            while read -r tag; do
-              case "$tag" in
-                nightly|catalina-launcher|Rust-Original.*) ;;
-                *)
-                  echo "Deleting older release $tag"
-                  gh release delete "$tag" --cleanup-tag --yes || true
-                  ;;
-              esac
-            done
-
       - name: Publish the Nightly
         if: ${{ github.event_name == 'push' || inputs.publish }}
         env:
@@ -267,6 +250,14 @@ jobs:
           export PATH="$PWD/.dmg-venv/bin:$PATH"
           version="$(grep -m1 '^version = ' launcher/Cargo.toml | cut -d'"' -f2)"
           bash packaging/macos/package.sh launcher/target/release/horizon-launcher "$version" dist x64
+
+      - name: The app is an Intel build that runs on macOS 10.15
+        run: |
+          set -euo pipefail
+          app=dist/Horizon.app/Contents/MacOS/horizon-launcher
+          test -x "$app"
+          bash tools/check_macos_deployment.sh "$app"
+          MACOS_REQUIRE_ARCH=x86_64 bash tools/check_macos_deployment.sh "$app"
 
       - name: The .dmg mounts, and Horizon.app opens from it
         run: |
@@ -375,6 +366,9 @@ jobs:
           - \`horizon-launcher-macos-x64.zip\`: \`$zip_sum\`
           - \`horizon-launcher-macos-x64.dmg\`: \`$dmg_sum\`"
           if gh release view "$tag" > /dev/null 2>&1; then
+            # A rerun uploads files built from this commit; keep the tag on the same commit.
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$tag" \
+              -f sha="$GITHUB_SHA" -F force=true > /dev/null
             gh release upload "$tag" \
               dist/horizon-launcher-macos-x64.dmg dist/horizon-launcher-macos-x64.zip --clobber
             gh release edit "$tag" --title "$title" --notes "$notes"
@@ -386,6 +380,12 @@ jobs:
           fi
           gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/tags/$tag" \
             -F prerelease=false -f make_latest=true > /dev/null
+          # The old 1.4.4 DMG (tag catalina-launcher) does not open; point its page at this one.
+          if gh release view catalina-launcher > /dev/null 2>&1; then
+            gh release edit catalina-launcher \
+              --title "Superseded by Rust-Original.$version — Horizon launcher for macOS Catalina (Intel)" \
+              || echo "could not retitle the old release"
+          fi
 
       - uses: actions/upload-artifact@v4
         if: always()
