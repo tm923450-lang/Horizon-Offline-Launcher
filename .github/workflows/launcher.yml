@@ -1,15 +1,198 @@
-# A probe: this file exists on the default branch, so GitHub accepts a dispatch for it if
-# Actions runs at all. Replaced after the probe; the real launcher workflow is on main.
+# Horizon Offline Launcher: tests on every push and pull request; a tag `launcher@1.2.3` builds the
+# launcher for Windows (x64 with its installer, and ARM64), Linux and macOS, signs the checksums and publishes them
+# as a GitHub release, which launchers already installed update themselves from.
 name: launcher
 
 on:
+  push:
+    branches: [main]
+    tags: ['launcher@*']
+  pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
+env:
+  HORIZON_TELEMETRY_URL: "off"
+
 jobs:
-  probe:
-    runs-on: ubuntu-latest
+  # The tests run once, on Linux: some of upstream's tests depend on the machine (the trash on
+  # Windows, macOS on a hosted runner), and a build never waits for them.
+  test:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    env:
+      HORIZON_LAUNCHER_NO_SELF_UPDATE: "1"
+    defaults:
+      run:
+        working-directory: launcher
     steps:
-      - run: echo "dispatch works"
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: launcher
+      - name: Libraries GPUI links to
+        run: bash "$GITHUB_WORKSPACE/tools/ci/apt_install.sh" libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libfontconfig-dev libvulkan-dev libasound2-dev
+      - run: cargo test --release --locked
+
+  build:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows
+            os: windows-latest
+            binary: horizon-launcher.exe
+            asset: horizon-launcher-windows-x64.zip
+            rustflags: -C target-feature=+crt-static
+          # Windows on ARM: the same runner, another target. Optional: a release goes out without it.
+          - name: windows-arm64
+            os: windows-latest
+            target: aarch64-pc-windows-msvc
+            binary: horizon-launcher.exe
+            asset: horizon-launcher-windows-arm64.zip
+            rustflags: -C target-feature=+crt-static
+            optional: true
+          - name: linux
+            os: ubuntu-22.04
+            binary: horizon-launcher
+            asset: horizon-launcher-linux-x86_64.tar.gz
+          - name: macos
+            os: macos-15
+            binary: horizon-launcher
+            asset: horizon-launcher-macos-arm64.zip
+            dmg: horizon-launcher-macos-arm64.dmg
+            package_arch: arm64
+          # Intel Macs, natively on GitHub's Intel image. The x64 build targets macOS 10.15.7
+          # (Catalina); see docs/macos-catalina.md.
+          - name: macos-x64
+            os: macos-15-intel
+            binary: horizon-launcher
+            asset: horizon-launcher-macos-x64.zip
+            dmg: horizon-launcher-macos-x64.dmg
+            package_arch: x64
+            macos_min: "10.15"
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.optional == true }}
+    timeout-minutes: 60
+    env:
+      RUSTFLAGS: ${{ matrix.rustflags }}
+    defaults:
+      run:
+        working-directory: launcher
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: launcher
+          key: ${{ matrix.name }}
+      - name: Linux libraries GPUI links to
+        if: runner.os == 'Linux'
+        run: bash "$GITHUB_WORKSPACE/tools/ci/apt_install.sh" libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libfontconfig-dev libvulkan-dev libasound2-dev
+      - name: Catalina deployment target (Intel Macs)
+        if: matrix.macos_min
+        run: echo "MACOSX_DEPLOYMENT_TARGET=${{ matrix.macos_min }}" >> "$GITHUB_ENV"
+      - name: Metal shaders at run time (arm64)
+        if: runner.os == 'macOS' && matrix.package_arch == 'arm64'
+        # gpui-fast 0.1.12's build-time Metal step hardcodes a 10.15.7 target, which arm64 does
+        # not support. The Intel app keeps the precompiled library (valid 10.15.7 target).
+        run: echo "LAUNCHER_FEATURES=macos-runtime-shaders" >> "$GITHUB_ENV"
+      # A tag launcher@1.2.3 is the launcher's version 1.2.3; other builds say Cargo.toml's.
+      - name: Version from the tag
+        if: startsWith(github.ref, 'refs/tags/launcher@')
+        run: |
+          echo "HORIZON_LAUNCHER_VERSION=${GITHUB_REF_NAME#launcher@}" >> "$GITHUB_ENV"
+          echo "HORIZON_LAUNCHER_TAG=$GITHUB_REF_NAME" >> "$GITHUB_ENV"
+      - run: cargo build --release --locked ${LAUNCHER_FEATURES:+--features "$LAUNCHER_FEATURES"} ${{ matrix.target && format('--target {0}', matrix.target) || '' }}
+      - name: Package (Windows, Linux)
+        if: runner.os != 'macOS'
+        run: |
+          mkdir -p ../dist
+          out=target/release; [[ -n "${{ matrix.target }}" ]] && out="target/${{ matrix.target }}/release"
+          case "${{ matrix.name }}" in
+            windows*) 7z a -tzip ../dist/${{ matrix.asset }} "./$out/${{ matrix.binary }}" > /dev/null ;;
+            linux) tar -czf ../dist/${{ matrix.asset }} -C "$out" ${{ matrix.binary }} ;;
+          esac
+      - name: Package Horizon.app (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p ../dist
+          python3 -m venv ../.dmg-venv
+          ../.dmg-venv/bin/pip install --quiet dmgbuild==1.6.5
+          export PATH="$PWD/../.dmg-venv/bin:$PATH"
+          out=target/release; [[ -n "${{ matrix.target }}" ]] && out="target/${{ matrix.target }}/release"
+          version="${HORIZON_LAUNCHER_VERSION:-$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)}"
+          bash ../packaging/macos/package.sh "$out/${{ matrix.binary }}" "$version" ../dist "${{ matrix.package_arch }}"
+      - name: Catalina minimum OS (Intel Macs)
+        if: matrix.macos_min
+        run: |
+          bash ../tools/check_macos_deployment.sh ../dist/Horizon.app/Contents/MacOS/${{ matrix.binary }}
+          MACOS_REQUIRE_ARCH=x86_64 bash ../tools/check_macos_deployment.sh ../dist/Horizon.app/Contents/MacOS/${{ matrix.binary }}
+      # The installer most people download (packaging/windows/setup.iss); the zip stays what
+      # launchers update themselves from.
+      - name: Windows installer
+        if: matrix.name == 'windows'
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          $version = if ($env:HORIZON_LAUNCHER_VERSION) { $env:HORIZON_LAUNCHER_VERSION } else { "0.0.0" }
+          & $iscc /Q "/DAppVersion=$version" "/DSource=$PWD\target\release\horizon-launcher.exe" "/O$PWD\..\dist" ..\packaging\windows\setup.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Get-ChildItem ..\dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: dist/${{ matrix.asset }}
+      - uses: actions/upload-artifact@v4
+        if: matrix.dmg
+        with:
+          name: ${{ matrix.dmg }}
+          path: dist/${{ matrix.dmg }}
+      - uses: actions/upload-artifact@v4
+        if: matrix.name == 'windows'
+        with:
+          name: Horizon-Offline-Launcher-Setup.exe
+          path: dist/Horizon-Offline-Launcher-Setup.exe
+
+  release:
+    needs: [test, build]
+    # The ARM64 build is optional: the release goes out with whatever was built.
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/launcher@') && needs.test.result == 'success' && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Sign the checksums (SHA256SUMS, SHA256SUMS.sig)
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          [[ -n "$RELEASE_SIGNING_KEY" ]] || { echo "::error::The RELEASE_SIGNING_KEY secret is not set"; exit 1; }
+          bash tools/ci/sign_release.sh "$GITHUB_REF_NAME" dist/*
+      - uses: dtolnay/rust-toolchain@stable
+      - name: The signature, checked as launchers check it
+        run: cargo run --locked --quiet -p horizon-release-sign -- verify --tag "$GITHUB_REF_NAME" dist
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: Horizon Offline Launcher ${{ github.ref_name }}
+          files: |
+            dist/*
+            install.ps1
+            install.sh
+          make_latest: true
+          generate_release_notes: true
