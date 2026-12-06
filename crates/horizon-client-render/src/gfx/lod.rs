@@ -574,6 +574,60 @@ mod tests {
     }
 
     #[test]
+    fn a_replaced_tile_fades_out_instead_of_drawing_whole() {
+        let now = Instant::now();
+        let section = || SectionGpu {
+            page: 0,
+            start: 0,
+            translucent_at: (0, 0),
+            solid: 0,
+            solid_slots: 0,
+            packed: false,
+            sides: crate::mesher::Sides::unsorted(0),
+            translucent: 0,
+            sort: crate::gfx::translucency::SortState::new(Vec::new()),
+            sorted_indices: None,
+            flat_id: None,
+            gpu_id: None,
+            gpu_fading: false,
+            fading: None,
+            leaving: None,
+            animated_layers: Box::new([]),
+        };
+        let tile = Tile {
+            mesh: section(),
+            bounds: Bounds {
+                min: Vec3::splat(-8.0),
+                max: Vec3::splat(8.0),
+            },
+            shown: Some(now - Duration::from_secs(2)),
+            dying: None,
+            alone: false,
+            previous: Some((section(), Some(now))),
+            cull_slot: 0,
+        };
+        let key = TileKey {
+            x: 0,
+            z: 0,
+            level: 0,
+        };
+        let frustum = Frustum {
+            planes: super::super::frustum(
+                super::super::world_projection(70.0, 16.0 / 9.0, 8192.0)
+                    * crate::camera::view_matrix(0.0, 0.0),
+            ),
+        };
+        let visible = tile
+            .visible(key, DVec3::ZERO, &frustum, now)
+            .expect("the replaced tile is in view");
+        assert!(
+            visible.fade >= 65,
+            "the stand-in must fade out, not draw whole (fade {})",
+            visible.fade
+        );
+    }
+
+    #[test]
     fn large_tile_bounds_include_water_and_do_not_cull_by_origin() {
         let vertex = |pos| TerrainVertex::tiled(pos, [0.0; 2], 0, 0, 0);
         let mesh = SectionMesh {

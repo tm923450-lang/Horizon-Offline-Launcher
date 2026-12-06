@@ -199,6 +199,12 @@ impl Game<'_> {
         }
         !self.may_build() && !self.adventure_predicate("minecraft:can_break", pos)
     }
+    /// `WorldBorder.isWithinBounds(BlockPos)` for the block at `pos`.
+    pub(super) fn within_border(&self, pos: [i32; 3]) -> bool {
+        self.border
+            .geometry()
+            .is_within_bounds(f64::from(pos[0]), f64::from(pos[2]), 0.0)
+    }
     /// `ItemStack.useOn` in adventure mode: the used item's `can_place_on`
     /// matches the clicked block (`Player.mayUseItemAt`).
     pub(super) fn can_place_on_in_adventure(&self, clicked: [i32; 3]) -> bool {

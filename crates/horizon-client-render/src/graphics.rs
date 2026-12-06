@@ -1332,6 +1332,16 @@ mod tests {
     }
 
     #[test]
+    fn the_performance_preset_trades_resolution_for_speed() {
+        let mut s = crate::settings::Settings::default();
+        assert_eq!(s.horizon.resolution_scale, 100);
+        apply_preset(Preset::Performance, &mut s);
+        assert_eq!(s.horizon.resolution_scale, 75);
+        apply_preset(Preset::Balanced, &mut s);
+        assert_eq!(s.horizon.resolution_scale, 100);
+    }
+
+    #[test]
     fn presets_keep_the_leaf_culling_choice() {
         for mode in LeafCullingMode::ALL {
             for preset in Preset::ALL {

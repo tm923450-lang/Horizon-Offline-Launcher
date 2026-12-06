@@ -6576,7 +6576,7 @@ impl Game<'_> {
             return Ok(());
         }
         // ServerPlayerGameMode.destroyBlock.
-        if self.block_action_restricted(pos) {
+        if self.block_action_restricted(pos) || !self.within_border(pos) {
             return Ok(());
         }
         if !self
@@ -6965,6 +6965,14 @@ impl Game<'_> {
     /// then `useItem`. Whether the click ends here (it acted or failed).
     fn use_hand(&mut self, block_hit: Option<&Hit>) -> Result<bool> {
         self.use_failed = false;
+        // MultiPlayerGameMode.useItemOn: outside the world border the click
+        // is not predicted, and the server would reject it anyway.
+        if let Some(hit) = block_hit
+            && !self.within_border(hit.pos)
+        {
+            self.use_failed = true;
+            return Ok(true);
+        }
         // isSecondaryUseActive with something in either hand keeps blocks
         // from reacting.
         let sneaking = self.keys.held(Mapping::Sneak);
@@ -7657,9 +7665,11 @@ impl Game<'_> {
             self.mining = None;
             return Ok(());
         };
-        // Player.blockActionRestricted: spectators, and adventure players
-        // without a matching can_break item.
+        // Player.blockActionRestricted: spectators, adventure players
+        // without a matching can_break item, and every player outside the
+        // world border (ServerPlayerGameMode.mayInteract).
         if self.block_action_restricted(hit.pos)
+            || !self.within_border(hit.pos)
             || !self
                 .res
                 .items()

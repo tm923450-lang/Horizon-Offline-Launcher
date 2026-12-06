@@ -884,10 +884,7 @@ impl HandWorld for GameHands<'_, '_> {
         self.game.block_action_restricted(pos)
     }
     fn within_border(&mut self, pos: [i32; 3]) -> bool {
-        self.game
-            .border
-            .geometry()
-            .is_within_bounds(f64::from(pos[0]), f64::from(pos[2]), 0.0)
+        self.game.within_border(pos)
     }
     fn attack_block(&mut self, pos: [i32; 3]) {
         // RedStoneOreBlock.interact: the dust comes whether or not the ore was lit.
